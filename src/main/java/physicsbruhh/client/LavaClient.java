@@ -471,7 +471,7 @@ final class LavaClient {
             new Matrix4f(event.getLevelRenderState().cameraRenderState.viewRotationMatrix).get(0, data);
             FloatBuffer out = data.asFloatBuffer();
             out.put(16, now).put(17, (float) (System.nanoTime() / 1.0e9 % 4096.0)).put(18, RISE).put(19, 1.0F);
-            out.put(20, 0.35F).put(21, 1.0F).put(22, 0.0F).put(23, 0.0F);
+            out.put(20, 0.35F / LavaLab.viscosity()).put(21, LavaLab.heat()).put(22, 0.0F).put(23, LavaLab.cooling());
             LavaWaves.describe(out, 24, eye);
         }
     }
@@ -591,6 +591,7 @@ final class LavaClient {
 
     static void registerCommand(RegisterClientCommandsEvent event) {
         event.getDispatcher().register(Commands.literal("lavalook")
+                .then(Commands.literal("lab").executes(context -> { FluidLab.open(2); return 1; }))
                 .then(Commands.literal("on").executes(context -> {
                     choose(true);
                     Component why = whyNot();

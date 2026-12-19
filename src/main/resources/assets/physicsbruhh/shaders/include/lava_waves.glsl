@@ -31,7 +31,7 @@ vec4 lavaWave(vec3 rel, float sway) {
     vec4 now = textureLod(LavaWavesNow, g, 0.0);
     float inX = textureLod(LavaWavesNow, g + vec2(e, 0.0), 0.0).r - textureLod(LavaWavesNow, g - vec2(e, 0.0), 0.0).r;
     float inZ = textureLod(LavaWavesNow, g + vec2(0.0, e), 0.0).r - textureLod(LavaWavesNow, g - vec2(0.0, e), 0.0).r;
-    return vec4(now.r, inX * 0.5 * LavaGridSet.y, inZ * 0.5 * LavaGridSet.y, now.b) * keep;
+    return vec4(now.r, inX * 0.5 * LavaGridSet.y, inZ * 0.5 * LavaGridSet.y, max(now.b, 0.48 * (1.0 - now.a))) * keep;
 }
 
 #endif

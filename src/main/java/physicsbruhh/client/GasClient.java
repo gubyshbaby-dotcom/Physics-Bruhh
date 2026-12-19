@@ -235,7 +235,15 @@ final class GasClient {
         return gpu != null ? "graphics card" : compute != null ? "graphics card (compute shaders)" : cpu != null ? "processor" : "none";
     }
 
+    static void labCompute() {
+        if (quality == Quality.OFF) quality = Quality.LOW;
+        if ("compute".equals(solver)) return;
+        solver = "compute";
+        release();
+    }
+
     static void reset() {
+        FireLab.clear();
         ruleOn = false;
         release();
         synchronized (BLASTS) { BLASTS.clear(); }
@@ -594,6 +602,17 @@ final class GasClient {
                 n++;
             }
         }
+        for (var fire : FireLab.sources) {
+            if (n >= GasDraw.BLOBS) break;
+            if (fire.x()+fire.radius() < ox || fire.x()-fire.radius() >= ox+box.bx ||
+                    fire.y()+fire.radius() < oy || fire.y()-fire.radius() >= oy+box.by ||
+                    fire.z()+fire.radius() < oz || fire.z()-fire.radius() >= oz+box.bz) continue;
+            blobAt[n*3] = fire.x();
+            blobAt[n*3+1] = fire.y();
+            blobAt[n*3+2] = fire.z();
+            rest(n++, fire.radius(), fire.fuel(), fire.smoke(), fire.heat(), fire.soul(),
+                    fire.vx(), fire.vy(), fire.vz(), 0);
+        }
         burning = onFire;
         blobCount = n;
     }
@@ -887,6 +906,7 @@ final class GasClient {
 
     static void registerCommand(RegisterClientCommandsEvent event) {
         var command = Commands.literal("gaslook");
+        command.then(Commands.literal("lab").executes(context -> { FluidLab.open(1); return 1; }));
         for (Quality q : Quality.values()) {
             command.then(Commands.literal(q.name().toLowerCase(Locale.ROOT)).executes(context -> {
                 quality = q;

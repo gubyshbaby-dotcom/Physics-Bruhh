@@ -37,7 +37,7 @@ final class WaterClient {
     static final WaterSpray SPRAY = new WaterSpray();
     static final Long2ObjectOpenHashMap<WaterDraw.Section> SECTIONS = new Long2ObjectOpenHashMap<>();
     private static final Map<Long, float[]> ARRIVED = new ConcurrentHashMap<>();
-    private static boolean remap = true;
+    static boolean remap = true;
     private static final float[] falls = new float[64 * 4];
     private static int fallsCount;
     private static float stepMs;
@@ -60,7 +60,7 @@ final class WaterClient {
         SECTIONS.clear();
         WaterDraw.clear();
         WaterCompute.reset();
-        WaterLab.clear();
+        WaterLab.reset();
         WAVES.use(null);
         if (rust != null) { rust.close(); rust = null; }
         SPRAY.clear();
@@ -73,7 +73,7 @@ final class WaterClient {
     static void tick(Minecraft mc) {
         WaterLab.tick(mc);
         ClientLevel level = mc.level;
-        if (world != level) { reset(); world = level; WaterBiomes.load(level); }
+        if (world != level) { FireLab.clear(); reset(); world = level; WaterBiomes.load(level); }
         if (level == null || mc.player == null) return;
         boolean want = !choice.equals("off") && !broken && WaterMesh.hooked && !Packs.active && WaterDraw.ready(true);
         if (want != active) {

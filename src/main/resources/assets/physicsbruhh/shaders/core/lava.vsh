@@ -90,7 +90,9 @@ void main() {
     gl_Position = ProjMat * LavaView * vec4(pos, 1.0);
 
     facing = normal;
-    place = vec3(corner0 & 1023) + local;
+    // Use one integer origin for the entire view. Wrapping each section
+    // separately used to cut the same plate in two across the world axes.
+    place = vec3(corner0 - ((CameraBlockPos + 512) & ~1023)) + local;
     look = seen;
     flow = runs;
     fromCamera = pos;

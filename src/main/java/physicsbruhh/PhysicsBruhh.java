@@ -78,6 +78,7 @@ public class PhysicsBruhh {
             // what the client does with these two is registered by the client (PhysicsBruhhClient)
             e.registrar("1").playToClient(GasRules.State.TYPE, GasRules.State.CODEC);
             e.registrar("1").playToClient(GasRules.Blast.TYPE, GasRules.Blast.CODEC);
+            e.registrar("1").playToClient(WaterForces.Effect.TYPE, WaterForces.Effect.CODEC);
         });
         // GameRules.registerBoolean puts the rule into the registry itself, so it must not go through a DeferredRegister
         modBus.addListener((RegisterEvent e) -> {
@@ -94,6 +95,7 @@ public class PhysicsBruhh {
         NeoForge.EVENT_BUS.register(GooEvents.class);
         NeoForge.EVENT_BUS.register(GooCommands.class);
         NeoForge.EVENT_BUS.register(GasRules.class);
+        NeoForge.EVENT_BUS.register(WaterForces.class);
         SelfTest.register();
     }
 }

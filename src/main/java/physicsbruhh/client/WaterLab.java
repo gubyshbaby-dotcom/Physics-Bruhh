@@ -4,17 +4,14 @@ import java.nio.FloatBuffer;
 import java.util.ArrayList;
 import java.util.Locale;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.gui.components.AbstractSliderButton;
-import net.minecraft.client.gui.components.Button;
-import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.core.BlockPos;
-import net.minecraft.network.chat.Component;
+import physicsbruhh.WaterForces;
+import static physicsbruhh.client.FluidLab.label;
 import physicsbruhh.sim.NativeWater;
 import physicsbruhh.sim.WaterJet;
 
-/** Non-pausing, client-local fluid experiments. No commands are sent to a server. */
-final class WaterLab extends Screen {
+/** Local experiments and the visual counterpart of operator-created world effects. */
+final class WaterLab {
     private static final String[] TOOLS = {"jet", "pair", "vortex", "surge"};
     private record Jet(double x, double y, double z, float vx, float vy, float vz) {}
     private record Field(double x, double z, float radius, float power, float dx, float dz, boolean wave) {}
@@ -27,23 +24,43 @@ final class WaterLab extends Screen {
             {6, 6, 1, 0, 15}, {6, 7, 1.2, 0, 12}, {6, 2.7, 4, 1, 0}, {8, 1.2, 7, 0, 0}
     };
     private static int tool;
-    private static boolean pending;
-    private int left, top, wide, row;
-    private String notice = "";
+    private static Field server;
+    static FloodSurface flood;
+    private static int remaining;
+    private static boolean world;
+    private static String notice = "";
 
-    private static Component label(String key, Object... args) {
-        return Component.translatable("waterlab.physicsbruhh." + key, args);
-    }
-
-    WaterLab() { super(label("title")); }
-
-    static void open() { pending = true; }
+    static void open() { world = false; notice = ""; FluidLab.open(0); }
 
     static void tick(Minecraft mc) {
-        if (!pending || mc.level == null || mc.player == null) return;
-        pending = false;
-        if ("off".equals(WaterClient.choice)) WaterClient.choice = "on";
-        mc.gui.setScreen(new WaterLab());
+        FluidLab.tick(mc);
+        if (server != null && !mc.isPaused() && --remaining <= 0) endEffect();
+    }
+
+    static void onEffect(WaterForces.Effect effect) {
+        remaining = effect.ticks();
+        if (remaining == 0) { endEffect(); return; }
+        boolean wave = effect.x() != 0 || effect.z() != 0;
+        flood = wave ? new FloodSurface(effect.origin()) : null;
+        WaterClient.remap = true;
+        WaterCompute.clearField();
+        // The tall part of a world wave is already present as water blocks.
+        server = new Field(effect.origin().getX()+0.5, effect.origin().getZ()+0.5, effect.radius(),
+                wave ? Math.min(0.65f, effect.power()*0.15f) : effect.power(), effect.x(), effect.z(), wave);
+    }
+
+    private static void endEffect() {
+        server = null;
+        flood = null;
+        WaterClient.remap = true;
+        WaterCompute.clearField();
+    }
+
+    static void reset() {
+        clear();
+        server = null;
+        flood = null;
+        world = false;
     }
 
     static void clear() {
@@ -52,20 +69,24 @@ final class WaterLab extends Screen {
         WaterCompute.clearField();
     }
 
-    static boolean hasFields() { return !fields.isEmpty(); }
+    static boolean hasFields() { return !fields.isEmpty() || server != null; }
 
     static int writeFields(FloatBuffer out, int x, int z) {
         int n = 0;
-        for (Field f : fields) {
+        if (server != null && server.power != 0) {
+            Field f = server;
+            out.put((float) (f.x-x)).put((float) (f.z-z)).put(f.radius).put(f.power);
+            out.put(f.dx).put(f.dz).put(f.wave ? 1 : 0).put(0);
+            n++;
+            if (f.wave) server = new Field(f.x, f.z, f.radius, 0, f.dx, f.dz, true);
+        }
+        for (int i = 0; i < fields.size() && n < 8; i++) {
+            Field f = fields.get(i);
             if (f.wave && f.power == 0) continue;
             out.put((float) (f.x - x)).put((float) (f.z - z)).put(f.radius).put(f.power);
             out.put(f.dx).put(f.dz).put(f.wave ? 1 : 0).put(0);
             n++;
-        }
-        // The travelling front is an initial condition. Vortices are sustained forces.
-        for (int i = 0; i < fields.size(); i++) {
-            var f = fields.get(i);
-            if (f.wave && f.power != 0) fields.set(i, new Field(f.x, f.z, f.radius, 0, f.dx, f.dz, true));
+            if (f.wave) fields.set(i, new Field(f.x, f.z, f.radius, 0, f.dx, f.dz, true));
         }
         return n;
     }
@@ -88,7 +109,7 @@ final class WaterLab extends Screen {
         }
     }
 
-    private void undo() {
+    private static void undo() {
         if (history.isEmpty()) return;
         Action a = history.removeLast();
         if (a.field) { fields.removeLast(); WaterCompute.clearField(); }
@@ -96,8 +117,16 @@ final class WaterLab extends Screen {
         notice = "";
     }
 
-    private void apply() {
-        var player = minecraft.player;
+    private static void apply() {
+        var player = Minecraft.getInstance().player;
+        if (player != null && world && tool >= 2) {
+            double[] v = settings[tool];
+            player.connection.sendCommand(String.format(Locale.ROOT, "waterforce %s %.1f %.1f %.1f %.1f",
+                    TOOLS[tool], v[0], v[2], v[1], v[3]));
+            Minecraft.getInstance().gui.setScreen(null);
+            world = false;
+            return;
+        }
         if (player == null || !WaterClient.active) { notice = "disabled"; return; }
         double[] s = settings[tool];
         double yaw = Math.toRadians(player.getYRot());
@@ -131,65 +160,52 @@ final class WaterLab extends Screen {
         }
     }
 
-    private void button(String name, int col, int line, int columns, Runnable action) {
-        int w = wide / columns;
-        var b = Button.builder(label(name), btn -> action.run())
-                .bounds(left + col * w, top + line * row, w - 2, row - 2).build();
-        addRenderableWidget(b);
-        if (name.equals(TOOLS[tool])) b.active = false;
-    }
-
-    private void slider(String name, int index, double min, double max, int line) {
-        double[] values = settings[tool];
-        addRenderableWidget(new AbstractSliderButton(left, top + row * line, wide - 2, row - 2,
-                Component.empty(), (values[index] - min) / (max - min)) {
-            { updateMessage(); }
-            @Override protected void updateMessage() {
-                setMessage(label(name, String.format(Locale.ROOT, "%.1f", values[index])));
-            }
-            @Override protected void applyValue() { values[index] = Math.round((min + value * (max - min)) * 10) / 10.0; }
-        });
-    }
-
-    @Override protected void init() {
-        wide = Math.min(186, Math.max(136, width / 3));
-        row = Math.clamp((height - 41) / 10, 13, 21);
-        left = width - wide - 8;
-        top = (height - 10 * row) / 2;
+    static void panel(FluidLab ui) {
+        if (!world && tool == 3 && settings[3][1] > 1.8) settings[3][1] = 1.2;
         for (int i = 0; i < TOOLS.length; i++) {
             int selected = i;
-            button(TOOLS[i], i % 2, i / 2, 2, () -> { tool = selected; notice = ""; rebuildWidgets(); });
+            ui.button(TOOLS[i], i%2, 1+i/2, 2, i == tool, () -> {
+                world = false;
+                tool = selected;
+                notice = "";
+                FluidLab.open(0);
+            });
         }
-        slider("distance", 0, 2, 11, 2);
+        double[] s = settings[tool];
+        ui.slider("distance", s, 0, 2, 11, 3);
         if (tool < 2) {
-            slider("speed", 1, 1, 12, 3);
-            slider("height", 2, 0.3, 6, 4);
-            slider("heading", 3, -180, 180, 5);
-            slider("pitch", 4, -80, 90, 6);
+            ui.slider("speed", s, 1, 1, 12, 4);
+            ui.slider("height", s, 2, 0.3, 6, 5);
+            ui.slider("heading", s, 3, -180, 180, 6);
+            ui.slider("pitch", s, 4, -80, 90, 7);
         } else {
-            slider(tool == 2 ? "strength" : "amplitude", 1, 0.2, tool == 2 ? 3.8 : 1.8, 3);
-            slider("radius", 2, 1.5, 11, 4);
-            if (tool == 2) button(settings[2][3] > 0 ? "clockwise" : "reverse", 0, 5, 1,
-                    () -> { settings[2][3] *= -1; rebuildWidgets(); });
-            else slider("heading", 3, -180, 180, 5);
+            ui.slider(tool == 2 ? "strength" : "amplitude", s, 1, 0.2, tool == 2 ? 3.8 : world ? 6 : 1.8, 4);
+            ui.slider("radius", s, 2, 1.5, 11, 5);
+            if (tool == 2) ui.button(s[3] > 0 ? "clockwise" : "reverse", 6,
+                    () -> { s[3] *= -1; FluidLab.open(0); });
+            else ui.slider("heading", s, 3, -180, 180, 6);
+            ui.button(world ? "world" : "preview", 7, () -> {
+                world = !world;
+                notice = "";
+                if (tool == 3) s[1] = world ? 4.5 : 1.2;
+                FluidLab.open(0);
+            });
         }
-        button("apply", 0, 7, 1, this::apply);
-        button("undo", 0, 8, 2, this::undo);
-        button("clear", 1, 8, 2, () -> { clear(); notice = ""; });
-        button("close", 0, 9, 1, this::onClose);
-    }
-
-    @Override public boolean isPauseScreen() { return false; }
-    @Override public void extractBackground(GuiGraphicsExtractor g, int x, int y, float t) {}
-    @Override public void extractRenderState(GuiGraphicsExtractor g, int x, int y, float t) {
-        int bottom = top + row * 10;
-        g.fill(left-5, top-16, left+wide+3, bottom+15, 0xE50D1B27);
-        g.fill(left-5, top-16, left-3, bottom+15, 0xFF40D7CB);
-        g.text(font, title, left, top-12, 0xFFE6FAFF);
-        if (tool >= 2) g.centeredText(font, "Compute   256 × 256", left+wide/2, top+row*6+2, 0xFF65E2D8);
-        if (WaterCompute.unavailable() && tool >= 2) notice = "unsupported";
-        Component msg = notice.isEmpty() ? label("status", jets.size(), fields.size()) : label(notice);
-        g.text(font, msg, left, bottom+2, notice.isEmpty() ? 0xFF97E8DE : 0xFFFFB484);
-        super.extractRenderState(g, x, y, t);
+        ui.button(world ? "launch" : "apply", 8, WaterLab::apply);
+        if (world) {
+            ui.button("stop", 9, () -> {
+                Minecraft.getInstance().player.connection.sendCommand("waterforce stop");
+                open();
+            });
+        } else {
+            ui.button("undo", 0, 9, 2, false, WaterLab::undo);
+            ui.button("clear", 1, 9, 2, false, () -> { clear(); notice = ""; });
+        }
+        ui.status = () -> {
+            if (world) return label(tool == 3 ? "danger" : "pull");
+            if (!notice.isEmpty()) return label(notice);
+            if (tool >= 2 && WaterCompute.unavailable()) return label("unsupported");
+            return label("status", jets.size(), fields.size());
+        };
     }
 }

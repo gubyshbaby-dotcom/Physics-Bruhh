@@ -26,7 +26,7 @@ final class WaterMesh implements FluidRenderer.Output, VertexConsumer {
     static volatile boolean hooked;
 
     // Which corner (NW, SW, SE, NE) each of the game's faces starts at and passes through.
-    private static final int[][] CORNERS = {
+    static final int[][] CORNERS = {
             {0, 1, 2, 3}, {0, 3, 2, 1}, {1, 0, 0, 1}, {3, 2, 2, 3}, {0, 3, 3, 0}, {2, 1, 1, 2}
     };
     private final int[] properties = new int[4];
@@ -101,7 +101,8 @@ final class WaterMesh implements FluidRenderer.Output, VertexConsumer {
     }
 
     static float height(float[] mesh, int face, int corner) {
-        return ((int) mesh[face] >> 11) + ((int) mesh[face + 4 + corner] & 4095) / 4095f;
+        int h = (int) mesh[face + 4 + corner] & 4095;
+        return ((int) mesh[face] >> 11) + (mesh[face+2] >= 512 ? (h-2048)/511f : h/4095f);
     }
 
     private boolean fullCorner(int start) {

@@ -144,7 +144,7 @@ void main() {
         // where it ends in the open it cools first; less so where it is on the move
         hot *= mix(mix(0.6, 0.86, running), 1.0, smoothstep(0.0, 0.8, look.y));
     }
-    hot = clamp(hot + 0.3 * look.w, 0.0, 1.0);
+    hot = clamp(hot + 0.38 * look.w + 0.36 * (LavaSet.y - 1.0), 0.0, 1.0);
 
     // The hotter the lava, the fewer of the plates have set at all, and those that have are small rafts with melt
     // all around; the cooler, the more of them, until they lie edge to edge with only cracks between. Around
@@ -152,6 +152,8 @@ void main() {
     float pixel = length(fwidth(q));
     float cover = clamp(2.1 - 2.2 * hot + 0.10 * (mottle - 0.5), 0.03, 0.96);
     float chosen = 1.0 - smoothstep(cover - 0.05, cover + 0.05, c.y);
+    // Hot fissures open where the wave stretches and breaks the surface.
+    float split = smoothstep(0.12, 0.9, look.w) * (1.0 - smoothstep(0.0, 0.07 + pixel, c.x));
     float inset = 0.17 * (1.0 - cover);
     float reach = mix(0.018, 0.06, hot) + 0.7 * pixel;
     float set = chosen * (1.0 - exp(-max(c.x - inset, 0.0) / reach));
@@ -169,7 +171,8 @@ void main() {
     // the crust: cold, but along its wrinkles, where it is thin or torn, the glow of what is under it comes through
     float late = clamp(c.y / cover, 0.0, 1.0);
     float crustHeat = 0.10 + 0.16 * hot + 0.22 * late * late + running * (0.22 + 0.30 * hot) * hotter * smoothstep(0.45, 0.6, c.z + 0.1 * hot);
-    float heat = min(mix(melt, crustHeat, set), 0.9);
+    set *= 1.0 - split;
+    float heat = min(mix(melt + 0.12 * split, crustHeat, set), 0.9);
 
     // the crust stands a little proud of the melt; both are wrinkled along the streaks
     float relief = 0.6 * set + (0.5 + 1.0 * set) * (c.z - 0.5) + (0.5 + 0.8 * set) * (c.w - 0.5) + 0.1 * mottle;

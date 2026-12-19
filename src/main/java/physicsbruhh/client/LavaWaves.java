@@ -234,7 +234,7 @@ final class LavaWaves {
     static void describe(FloatBuffer out, int at, BlockPos eye) {
         boolean on = placed && !off && lavaColumns > 0;
         out.put(at, gridX - eye.getX()).put(at + 1, gridZ - eye.getZ()).put(at + 2, on ? 1.0F / BLOCKS : 0.0F).put(at + 3, baseY - eye.getY());
-        out.put(at + 4, 1.0F / ACROSS).put(at + 5, CELLS).put(at + 6, 1.0F / BLOCKS).put(at + 7, 0.0F);
+        out.put(at + 4, 1.0F / ACROSS).put(at + 5, CELLS).put(at + 6, 1.0F / BLOCKS).put(at + 7, LavaLab.viscosity());
     }
 
     /** A step of the waves, by however long it is since the last one (at most a thirtieth of a second: slower frames, slower waves). */

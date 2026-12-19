@@ -25,17 +25,22 @@ float face(vec4 a, vec4 b) {
 // For tangential speed v = 2 U s / (1 + s²), s = r/core, radial
 // equilibrium gives g d(eta)/dr = v²/r. Use the same potential on
 // both sides of each face to balance pressure in a sustained vortex.
-float equilibrium(vec2 p) {
+vec3 vortex(vec2 p) {
+    vec2 drift=vec2(0);
     float surface=0.0;
     for (int j=0;j<int(Shift.w);j++) {
         if (Source[2*j+1].z>0.5) continue;
         vec4 a=Source[2*j];
         vec2 s=(p-a.xy)/(0.19*a.z);
         float edge=1.0-smoothstep(0.6,1.0,length(s)*0.19);
+        // Surface entrainment is balanced by a return flow at depth. It
+        // transports foam, but adds no net flux to the depth average.
+        drift-=s*(1.6*abs(a.w))*edge/(1.0+dot(s,s));
         surface-=edge*2.0*a.w*a.w/(gravity*(1.0+dot(s,s)));
     }
-    return max(-1.6,surface);
+    return vec3(max(-1.6,surface),drift);
 }
+float equilibrium(vec2 p) { return vortex(p).x; }
 void main() {
     ivec2 i=ivec2(gl_GlobalInvocationID.xy);
     vec4 h=bed(i);
@@ -79,7 +84,7 @@ void main() {
         }
     }
 #elif defined(DISPLAY)
-    q=vec4(q.r,length(q.gb),q.a,h.g);
+    q=vec4(q.r,length(q.gb+vortex(p).yz),q.a,h.g);
     imageStore(Result,i,q);
     return;
 #else
@@ -90,10 +95,11 @@ void main() {
     // Linearised continuity in flux form. Each pair of cells shares a flux
     // and solid shorelines have zero normal discharge.
 
-    vec2 back=vec2(i)+0.5-ratio*q.gb;
+    vec3 localVortex=vortex(p);
+    vec2 back=vec2(i)+0.5-ratio*(q.gb+localVortex.yz);
     vec4 carried=textureLod(State,back/vec2(textureSize(State,0)),0.0);
     vec2 stepX=vec2(Frame.x,0.0),stepY=stepX.yx;
-    float head=q.r-equilibrium(p);
+    float head=q.r-localVortex.x;
     vec2 force=gravity*ratio*(vec2(head)-vec2(r.r-equilibrium(p+stepX),d.r-equilibrium(p+stepY)));
     vec2 flow=(h.ba*255.0-128.0)/127.0;
     // Use the advanced face velocities in continuity (symplectic Euler).

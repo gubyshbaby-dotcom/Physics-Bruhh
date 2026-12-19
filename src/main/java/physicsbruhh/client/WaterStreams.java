@@ -91,6 +91,7 @@ final class WaterStreams implements WaterJet.World, NativeWater.Terrain {
             long k = it.nextLong();
             if (hidden.contains(k)) continue;
             BlockPos p = BlockPos.of(k);
+            if (WaterLab.flood != null && WaterLab.flood.contains(p)) continue;
             int dx = p.getX() - waves.x() - 16, dz = p.getZ() - waves.z() - 16;
             if (dx * dx + dz * dz > 15 * 15 || Math.abs(p.getY() - waves.y()) > 15) continue;
             var state = level.getFluidState(p);
@@ -113,10 +114,9 @@ final class WaterStreams implements WaterJet.World, NativeWater.Terrain {
                 break;
             }
         }
-        for (var s : nearby) {
-            if (!hidden.isEmpty()) filter(s);
-            s.map(waves);
-        }
+        if (!hidden.isEmpty()) for (var s : nearby) filter(s);
+        if (WaterLab.flood != null) WaterLab.flood.join(nearby);
+        for (var s : nearby) s.map(waves);
     }
 
     private boolean source(BlockPos p) {
@@ -134,6 +134,7 @@ final class WaterStreams implements WaterJet.World, NativeWater.Terrain {
                 long key = BlockPos.offset(queue[i], d);
                 if (hidden.contains(key)) continue;
                 pos.set(key);
+                if (WaterLab.flood != null && WaterLab.flood.contains(pos)) continue;
                 if (!level.getFluidState(pos).is(Fluids.FLOWING_WATER)) continue;
                 hidden.add(key);
                 queue[n++] = key;

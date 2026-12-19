@@ -62,7 +62,9 @@ void main() {
         vec2 block = vec2(bits & 15, (bits >> 4) & 15);
         float u = st.x, v = st.y;
         ivec4 encoded = ivec4(h);
-        h = float(bits >> 11) + vec4(encoded & 4095) / 4095.0;
+        bool surge = info.z >= 512.0;
+        vec4 offsets = vec4(encoded & 4095);
+        h = float(bits >> 11) + (surge ? (offsets - 2048.0) / 511.0 : offsets / 4095.0);
         habitat.xyz = mix(mix(biome(encoded.x), biome(encoded.y), v), mix(biome(encoded.w), biome(encoded.z), v), u);
         habitat.w = float(flow >> 16);
         vec2 xz = st;
@@ -92,6 +94,7 @@ void main() {
         float fade = 1.0 - smoothstep(12.0, 17.0, length(top + Offset.xyz));
         // At the outer LOD boundary displacement has already gone to zero.
         float wind = swell(worldPhase(top), habitat.xyz).x;
+        if (surge) wave = clamp(wave, -0.15, 0.15);
         rel.y += lift * fade * (wave + wind * Sky.a);
         if (kind >= 2 && habitat.w > 0.0) {
             // Round free falling edges, leaving all four joints of the block fixed.
@@ -103,7 +106,11 @@ void main() {
         if (kind >= 2) rel -= facing * 0.001;
         fromCamera = rel + Offset.xyz;
         waterTint = vec4(vec3((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255) / 255.0, float(light >> 4) / 15.0);
-        current = vec4((vec2(flow & 255, (flow >> 8) & 255) - 128.0) / 127.0, float(kind), float(light & 15) / 15.0);
+        vec2 drift = (vec2(flow & 255, (flow >> 8) & 255) - 128.0) / 127.0;
+        // A temporary layer's block state describes its thickness only.
+        // Derive the motion of the froth from the reconstructed slope.
+        if (surge && kind == 0) drift = normalize(facing).xz;
+        current = vec4(drift, float(kind), float(light & 15) / 15.0);
     }
     gl_Position = ProjMat * WaterView * vec4(fromCamera, 1.0);
 }

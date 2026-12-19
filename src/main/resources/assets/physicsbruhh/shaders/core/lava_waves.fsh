@@ -42,17 +42,23 @@ void main() {
     vec2 was = texCoord + StepSet.yz * e;
     vec4 mine = (was.x < 0.0 || was.x > 1.0 || was.y < 0.0 || was.y > 1.0) ? vec4(0.0) : textureLod(InSampler, was, 0.0);
     // the four cells around it; a bank, or lava of another pool, gives back what this cell has (a wave is thrown back)
-    vec2 sum = vec2(0.0);
+    vec3 sum = vec3(0.0);
+    float banks = 0.0;
     for (int k = 0; k < 4; k++) {
         vec2 d = k == 0 ? vec2(e, 0.0) : k == 1 ? vec2(-e, 0.0) : k == 2 ? vec2(0.0, e) : vec2(0.0, -e);
         vec2 at = texCoord + d, from = was + d;
         float there = (at.x < 0.0 || at.x > 1.0 || at.y < 0.0 || at.y > 1.0) ? -1.0 : rest(at);
         bool open = there >= 0.0 && abs(there - here) < 0.6 && from.x >= 0.0 && from.x <= 1.0 && from.y >= 0.0 && from.y <= 1.0;
-        sum += open ? textureLod(InSampler, from, 0.0).rg : mine.rg;
+        sum += open ? textureLod(InSampler, from, 0.0).rgb : mine.rgb;
+        banks += open ? 0.0 : 0.25;
     }
-    vec2 bend = (sum - 4.0 * mine.rg) * cells * cells;
-    float rising = mine.g + dt * (SPEED * SPEED * bend.x - DRAG * mine.g + THICK * bend.y);
-    float stirred = mine.b * exp(-dt / COOLS);
+    vec3 bend = (sum - 4.0 * mine.rgb) * cells * cells;
+    // The alpha channel stores the locally solidified fraction. Cool banks lose
+    // heat faster. Stirring fractures the crust and exposes fresh melt.
+    float viscosity = max(0.3, LavaGridSet.w) * (1.0 + 1.6*mine.a);
+    float rising = (mine.g + dt * (SPEED*SPEED*bend.x + THICK*bend.y)) / (1.0 + dt*DRAG*viscosity);
+    float cooling = max(0.1, LavaSet.w) * (1.0 + 2.0*banks) / max(0.5, LavaSet.y);
+    float stirred = clamp(mine.b + 0.045*dt*bend.z, 0.0, 1.0) * exp(-dt*cooling / COOLS);
     vec2 cell = texCoord / e;
     int pushes = int(StepSet.w + 0.5);
     for (int i = 0; i < pushes; i++) {
@@ -65,5 +71,7 @@ void main() {
     }
     rising = clamp(rising, -5.0, 5.0);
     float high = clamp(mine.r + dt * rising, -0.4, 0.6);
-    fragColor = vec4(high, rising, stirred, 1.0);
+    float strain = min(1.0, 0.42*abs(rising) + 0.04*abs(bend.x));
+    float crust = mine.a + dt*(0.16*cooling*(1.0-mine.a) - (stirred + 2.0*strain)*mine.a);
+    fragColor = vec4(high, rising, stirred, clamp(crust, 0.0, 1.0));
 }

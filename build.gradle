@@ -71,6 +71,20 @@ neoForge {
     }
 }
 
+repositories {
+    maven {
+        url = 'https://maven.firstdark.dev/snapshots'
+        content { includeGroup 'com.lowdragmc.ldlib2' }
+    }
+}
+
+dependencies {
+    // Provided by the client. The mod's runtime jar already carries taffy and Kotlin.
+    def ldlib = 'com.lowdragmc.ldlib2:ldlib2-neoforge-26.3:26.3.2.51@jar'
+    compileOnly(ldlib) { transitive = false }
+    if (providers.gradleProperty('withLDLib').isPresent()) runtimeOnly(ldlib) { transitive = false }
+}
+
 configurations {
     runtimeClasspath.extendsFrom localRuntime
 }
