@@ -166,12 +166,69 @@ and leave room between the experiment and the edge of the simulation.
 
 Use **Add** to place each experiment. **Close** leaves the sources running. **Undo** removes the
 last addition and **Clear** stops all sandbox emitters. Existing drops finish falling. Removing
-a wave or whirlpool resets the surface field. Sandbox experiments are local to the client and
+a wave or whirlpool resets the surface field. Preview experiments are local to the client and
 are cleared on leaving the world. The separate persistent source below also affects gameplay.
 
 | Colliding streams | Whirlpool | Wave front |
 | --- | --- | --- |
 | ![Opposing nozzles](docs/water/collision.png) | ![Vortex in a pool](docs/water/vortex.png) | ![A travelling wave](docs/water/surge.png) |
+
+### World effects
+
+**Use a disposable world or a backup. A tsunami can permanently break blocks.** The editor opens
+in **Preview**. To affect the world, choose **Tsunami** or **Whirlpool**, switch to **World (OP)**
+and press **Launch in world**. Stand facing an exposed water source 2–11 blocks ahead. Distance
+is horizontal. The server requires game master permissions and the bundled Rust library. The
+server and clients should use the same mod build.
+
+| Command | Result |
+| --- | --- |
+| `/waterforce surge 8 9 5.5 180` | Starts a 5.5-block crest eight blocks ahead, with a half-width of nine. It travels away from you toward the far shore. Set the angle to 0 for a wave heading back toward you. |
+| `/waterforce vortex 8 8 3.8 1` | Starts an eight-block whirlpool with a peak tangential speed of 3.8 blocks/s. Use −1 as the last argument to reverse spin. Both directions pull inward and down. |
+| `/waterforce stop` | Ends the active event in this dimension and removes its temporary flowing layers from loaded chunks. Broken blocks, drops and entity positions stay changed. |
+
+A dimension can run one wave for five seconds or one whirlpool for twelve seconds. The server
+samples connected water and terrain in loaded chunks. The surge uses a 49 × 49 finite-volume
+shallow-water grid with wetting and drying, bed steps, friction and four substeps per game tick.
+A single direct buffer crosses JNI. The model tracks one surface per column, up to six blocks
+of initial water depth and six blocks of rise. A wave can overtop low ground, run inland and
+move players, mobs, boats and loose items. Depth and momentum determine the impulse. Pressure
+can remove one exposed block per column, up to eight per tick, with a hardness limit of 2.
+Unbreakable blocks and block entities are excluded from direct erosion. Minecraft neighbour
+updates and ordinary fluid behaviour can cause further changes. The model approximates erosion
+and has no overturning crests or underground flow network.
+
+The server places flowing water in air and drains it as the crest passes. It leaves source
+blocks alone. The whirlpool uses a driven rotating flow over connected wet columns. Its
+downdraft is strongest in the core. Nearby clients add foam, refraction and surface motion
+with the GPU if available. Server forces work without a graphics device.
+
+| Flooding the bank | Whirlpool after the wave |
+| --- | --- |
+| ![The crest carries a pig over the shore](docs/water/inundation.png) | ![The water recedes and the chest and bedrock remain](docs/water/downdraft.png) |
+
+### Fluid editor
+
+Install [LDLib2 26.3.2.51](https://modrinth.com/mod/ldlib/version/y4LzmjM5) on the client for
+the modular editor. This version requires NeoForge 26.3.0.16-beta or later. A client without
+the library uses standard Minecraft controls. Developers can use
+`./gradlew runClient -PwithLDLib=true` to test the LDLib2 interface.
+
+- `/waterlook lab` opens the water tools. The world commands above also work from chat.
+- `/gaslook lab` places up to eight local flame emitters. Set height relative to your feet,
+  horizontal distance, radius, fuel, smoke, heat and discharge speed. Switch between ordinary
+  and soul fire or aim two nozzles at one another. Adding a source requests the volumetric
+  Compute solver. Use `/gaslook info` to check the actual backend and `/gaslook high` for a finer
+  grid. The server's physical gas rule still applies. These emitters do not ignite blocks.
+- `/lavalook lab` adjusts heat, cooling, viscosity and bubble rate on the client. Aim at an
+  open lava lake and use **Stir lava** to inject a positive or negative impulse. Heat diffuses
+  through a 256 × 256 surface grid. Crust grows faster at banks, damps waves, and breaks
+  under strain. The controls affect lake rendering and surface motion. They leave the server's
+  block conversion and damage rules unchanged.
+
+| Water | Fire | Lava |
+| --- | --- | --- |
+| ![World mode in LDLib2](docs/water/world-panel.png) | ![Compute fire emitter](docs/water/fire-panel.png) | ![Cooling lava](docs/water/lava-panel.png) |
 
 ### Make a continuous jet
 
@@ -223,8 +280,8 @@ library is missing. The shader option keeps free streams on the CPU.
   If compute is unavailable, the CPU handles ordinary waves and the panel reports the limitation.
 - The GPU solver uses the linearised shallow-water equations with staggered velocities, depth
   sampled down to 6.375 blocks, reflecting shorelines and damped outer edges. A tsunami starts
-  as a travelling elevation pulse with a trough. Its speed depends on depth. This model does
-  not predict coastal inundation, breaking waves overturning or erosion.
+  as a travelling elevation pulse with a trough. Its speed depends on depth. The separate [server solver](#world-effects) handles
+  inland flooding and block erosion in World mode.
 - `/waterlook on` enables the full effect by default. Refraction and reflections use the current
   frame, with a sky fallback when a reflection leaves the picture.
 - `/waterlook fast` skips the background and depth copies, reduces mesh resolution and emits
