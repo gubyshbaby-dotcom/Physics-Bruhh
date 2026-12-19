@@ -24,7 +24,9 @@ public final class WaterSurface {
     private final float[] h = new float[COUNT], old = new float[COUNT], velocity = new float[COUNT], foam = new float[COUNT];
     private int x0, z0, eyeY, ticksLeft, columns;
 
+    private NativeWater rust;
     public WaterSurface() { clear(); }
+    public void use(NativeWater backend) { rust = backend; clear(); }
 
     public int x() { return x0; }
     public int z() { return z0; }
@@ -40,6 +42,7 @@ public final class WaterSurface {
 
     private void sleep() {
         ticksLeft = 0;
+        if (rust != null) rust.resetWaves();
         Arrays.fill(h, 0);
         Arrays.fill(old, 0);
         Arrays.fill(velocity, 0);
@@ -51,7 +54,7 @@ public final class WaterSurface {
         int dx = x - x0, dz = z - z0;
         if (Math.abs(dx) >= BLOCKS || Math.abs(dz) >= BLOCKS) {
             clear();
-        } else if (dx != 0 || dz != 0) {
+        } else if (rust == null && (dx != 0 || dz != 0)) {
             // In-place copy, starting at the end opposite to the direction of travel.
             int step = dz < 0 ? -1 : 1;
             for (int j = step > 0 ? 0 : BLOCKS - 1; j >= 0 && j < BLOCKS; j += step) {
@@ -96,6 +99,13 @@ public final class WaterSurface {
     /** Zero normal flux at a bank or a drop. Cache the stencil so no neighbour lookups need world data. */
     public void commit() {
         columns = 0;
+        if (rust != null) {
+            System.arraycopy(next, 0, rest, 0, rest.length);
+            for (float h : rest) if (Float.isFinite(h)) columns++;
+            rust.map(x0, z0, rest, driftX, driftZ);
+            if (columns == 0) sleep();
+            return;
+        }
         currents = false;
         for (int p = 0; p < next.length; p++) {
             float y = next[p];
@@ -135,6 +145,11 @@ public final class WaterSurface {
     public void push(double x, double z, float radius, float speed) {
         float surface = level(x, z);
         if (surface == DRY || speed == 0) return;
+        if (rust != null) {
+            rust.push((float) (x - x0), (float) (z - z0), radius, speed);
+            ticksLeft = 120;
+            return;
+        }
         float cx = (float) (x - x0) * CELLS - 0.5f, cz = (float) (z - z0) * CELLS - 0.5f;
         float r = Math.clamp(radius * CELLS, 1.5f, 10f);
         for (int j = Math.max(0, (int) (cz - r)); j <= Math.min(N - 1, cz + r); j++) {
@@ -154,6 +169,7 @@ public final class WaterSurface {
     public void tick() {
         if (!moving()) return;
         if (--ticksLeft == 0) { sleep(); return; }
+        if (rust != null) { rust.tick(); return; }
         if (currents) advectFoam();
         System.arraycopy(h, 0, old, 0, COUNT);
         for (int step = 0; step < 2; step++) {
@@ -187,6 +203,7 @@ public final class WaterSurface {
 
     /** One RGBA8 texture per tick. The last channel identifies the water level for stacked pools. */
     public void write(ByteBuffer out) {
+        if (rust != null) { rust.write(eyeY, out); return; }
         out.clear();
         for (int j = 0; j < N; j++) for (int i = 0; i < N; i++) {
             int a = j * N + i;

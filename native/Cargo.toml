@@ -2,7 +2,7 @@
 name = "physicsbruhh_native"
 version = "0.1.0"
 edition = "2021"
-description = "Honey / slime particle simulation core for the Physics Bruhh mod"
+description = "Water, goo and gas simulation core for the Physics Bruhh mod"
 
 [lib]
 crate-type = ["cdylib", "rlib"]

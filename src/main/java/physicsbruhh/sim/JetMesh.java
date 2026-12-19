@@ -11,8 +11,8 @@ public final class JetMesh {
     public static final int MAX_QUADS = 24000, MAX_VERTICES = 26000;
     private static final int MASK = (1 << 17) - 1, Y = 256, X = 65536;
     private static final float ISO = 0.32f;
-    private final int[] keys = new int[MASK + 1], vertex = new int[MASK + 1], wet = new int[65536];
-    private final float[] density = new float[MASK + 1], air = new float[MASK + 1];
+    private int[] keys, vertex, wet;
+    private float[] density, air;
     private final float[] values = new float[8];
     public final float[] points = new float[MAX_VERTICES * 7];
     public final int[] indices = new int[MAX_QUADS * 4];
@@ -23,7 +23,10 @@ public final class JetMesh {
         x = ox; y = oy; z = oz;
         scale = fast ? 4 : 6;
         quads = vertices = size = used = 0;
-        Arrays.fill(keys, 0);
+        if (keys == null) {
+            keys = new int[MASK + 1]; vertex = new int[MASK + 1]; wet = new int[65536];
+            density = new float[MASK + 1]; air = new float[MASK + 1];
+        } else Arrays.fill(keys, 0);
     }
 
     private int index(int key) {

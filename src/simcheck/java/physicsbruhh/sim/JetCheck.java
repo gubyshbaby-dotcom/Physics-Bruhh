@@ -41,6 +41,29 @@ final class JetCheck implements WaterJet.World {
         return distance;
     }
 
+    static void nativeJets(NativeWater rust) {
+        var world = new JetCheck();
+        var mesh = new JetMesh();
+        NativeWater.Terrain basin = (x, y, z, boxes) -> y < 0 ? -2 : 0;
+        for (int tick = 0; tick < 90; tick++) {
+            int eye = X + (tick / 12) % 4;
+            rust.emit(X - eye, 1, 0, 6, 0, 0);
+            rust.jets(eye, 3, Z, 6, false, basin, world, mesh);
+        }
+        SimCheck.check("native stream travels under gravity at the world border",
+                world.hits > 600 && world.distance > 4.5 && world.distance < 7 && closed(mesh),
+                world.hits + " splashes, reach " + world.distance);
+        for (int tick = 0; tick < 60; tick++) rust.jets(X, 3, Z, 6, true, basin, world, mesh);
+        SimCheck.check("native jet drains", rust.particles() == 0 && mesh.quads == 0, "");
+        world.distance = world.hits = 0;
+        for (int tick = 0; tick < 80; tick++) {
+            rust.emit(0, 1, 0, 10, 0, 0);
+            rust.jets(X, 3, Z, 4, true, (x, y, z, boxes) -> x == X + 2 ? -1 : y < 0 ? -2 : 0, world, mesh);
+        }
+        SimCheck.check("native jet hits wall", world.wallHits > 100 && world.distance <= 2 && closed(mesh),
+                world.wallHits + " hits");
+    }
+
     static void run() {
         var world = new JetCheck();
         var jet = new WaterJet();

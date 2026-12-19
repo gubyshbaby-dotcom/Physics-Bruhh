@@ -18,6 +18,8 @@ import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforge.client.event.RegisterClientCommandsEvent;
 import physicsbruhh.PhysicsBruhh;
 import physicsbruhh.sim.WaterSurface;
+import physicsbruhh.sim.NativeSim;
+import physicsbruhh.sim.NativeWater;
 
 /** Client-only water. The server still owns block updates, swimming, buckets and flow. */
 final class WaterClient {
@@ -27,6 +29,8 @@ final class WaterClient {
     static volatile boolean active, broken;
     static volatile int epoch;
     static boolean fast;
+    static NativeWater rust;
+    private static boolean nativeFailed;
     static int ticks, impacts;
     static final WaterSurface WAVES = new WaterSurface();
     static final WaterStreams STREAMS = new WaterStreams();
@@ -55,7 +59,8 @@ final class WaterClient {
         SECTIONS.values().forEach(WaterDraw.Section::close);
         SECTIONS.clear();
         WaterDraw.clear();
-        WAVES.clear();
+        WAVES.use(null);
+        if (rust != null) { rust.close(); rust = null; }
         SPRAY.clear();
         STREAMS.reset();
         remap = true;
@@ -71,6 +76,13 @@ final class WaterClient {
         if (want != active) {
             if (!want) { reset(); world = level; WaterBiomes.load(level); }
             active = want;
+            if (want && !nativeFailed && NativeSim.available()) {
+                try {
+                    rust = new NativeWater();
+                    WAVES.use(rust);
+                    PhysicsBruhh.LOGGER.info("Water simulation running in Rust (ABI {})", NativeSim.ABI_VERSION);
+                } catch (LinkageError | RuntimeException e) { fallback(e); }
+            }
             FluidSections.rebuild(mc, level, Fluids.WATER);
         }
         if (!active) return;
@@ -116,7 +128,19 @@ final class WaterClient {
             SPRAY.tick(level, WAVES);
             WAVES.tick();
             stepMs += ((System.nanoTime() - start) / 1e6f - stepMs) * 0.1f;
-        } catch (Throwable t) { failed(t); }
+        } catch (Throwable t) {
+            if (rust != null && (t instanceof LinkageError || t instanceof IllegalStateException)) fallback(t);
+            else failed(t);
+        }
+    }
+
+    private static void fallback(Throwable error) {
+        PhysicsBruhh.LOGGER.warn("Rust water unavailable, using Java", error);
+        nativeFailed = true;
+        WAVES.use(null);
+        if (rust != null) { rust.close(); rust = null; }
+        STREAMS.reset();
+        remap = true;
     }
 
     static void receive() {
@@ -202,7 +226,7 @@ final class WaterClient {
         if (Packs.active) return Component.translatable("commands.physicsbruhh.water.pack");
         if (broken || !WaterMesh.hooked || !WaterDraw.ready(true)) return Component.translatable("commands.physicsbruhh.water.unavailable");
         boolean light = choice.equals("fast") || !WaterDraw.ready(false);
-        return Component.translatable("commands.physicsbruhh.water.info", light ? "fast" : "on", WAVES.columns(), SPRAY.size,
+        return Component.translatable("commands.physicsbruhh.water.info", (light ? "fast" : "on") + (rust == null ? " / Java" : " / Rust"), WAVES.columns(), SPRAY.size,
                 STREAMS.outlets(), STREAMS.particles(), WaterDraw.faces, String.format(Locale.ROOT, "%.2f", stepMs));
     }
 

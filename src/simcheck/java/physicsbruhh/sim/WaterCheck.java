@@ -27,7 +27,18 @@ final class WaterCheck {
     }
 
     static void run() {
-        WaterSurface s = new WaterSurface();
+        scenarios(new WaterSurface());
+        if (!NativeSim.available()) return;
+        try (NativeWater rust = new NativeWater()) {
+            System.out.println("Rust surface and free streams:");
+            WaterSurface s = new WaterSurface();
+            s.use(rust);
+            scenarios(s);
+            JetCheck.nativeJets(rust);
+        }
+    }
+
+    private static void scenarios(WaterSurface s) {
         pools(s, -16, -16, 5);
         SimCheck.check("water uses the nearest surface", s.level(-0.2, 0) == 3.9f && s.columns() == 304, s.columns() + " columns");
         s.push(1.1, 0, 0.6f, -3f);

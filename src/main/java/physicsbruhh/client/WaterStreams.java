@@ -17,11 +17,12 @@ import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
 import physicsbruhh.WaterSource;
 import physicsbruhh.sim.JetMesh;
+import physicsbruhh.sim.NativeWater;
 import physicsbruhh.sim.WaterJet;
 import physicsbruhh.sim.WaterSurface;
 
 /** Couples nearby free streams to the terrain and the shallow-water grid. */
-final class WaterStreams implements WaterJet.World {
+final class WaterStreams implements WaterJet.World, NativeWater.Terrain {
     private record Outlet(double x, double y, double z, float vx, float vy, float vz) {}
     private final ArrayList<Outlet> natural = new ArrayList<>();
     private final ArrayList<WaterSource> sources = new ArrayList<>();
@@ -43,7 +44,7 @@ final class WaterStreams implements WaterJet.World {
 
     void join(WaterSource source) { if (!sources.contains(source)) sources.add(source); }
     void leave(WaterSource source) { sources.remove(source); }
-    int particles() { return simulation.count(); }
+    int particles() { return WaterClient.rust == null ? simulation.count() : WaterClient.rust.particles(); }
     int outlets() { return nozzles; }
     int quads() { return mesh == null ? 0 : mesh.quads; }
 
@@ -200,21 +201,43 @@ final class WaterStreams implements WaterJet.World {
         // for its full lifetime (16 particles per step for 108 steps fits in the pool).
         int total = nozzles + natural.size();
         int amount = Math.min(fast ? 4 : 6, 16 / Math.max(1, total));
-        for (int step = 0; step < 2; step++) {
+        if (total == 0 && particles() == 0) { mesh = null; return; }
+        if (mesh == null) mesh = new JetMesh();
+        int x = eye.getX(), y = eye.getY(), z = eye.getZ();
+        NativeWater rust = WaterClient.rust;
+        for (int step = 0; step < (rust == null ? 2 : 1); step++) {
             for (int i = 0; i < nozzles; i++) {
                 WaterSource s = running[i];
                 var v = s.velocity();
-                simulation.emit(s.getX(), s.getY(), s.getZ(), v.x(), v.y(), v.z(), amount);
+                if (rust == null) simulation.emit(s.getX(), s.getY(), s.getZ(), v.x(), v.y(), v.z(), amount);
+                else rust.emit((float) (s.getX() - x), (float) (s.getY() - y), (float) (s.getZ() - z), v.x(), v.y(), v.z());
             }
-            for (Outlet o : natural) simulation.emit(o.x, o.y, o.z, o.vx, o.vy, o.vz, amount);
-            simulation.step(this);
+            for (Outlet o : natural) {
+                if (rust == null) simulation.emit(o.x, o.y, o.z, o.vx, o.vy, o.vz, amount);
+                else rust.emit((float) (o.x - x), (float) (o.y - y), (float) (o.z - z), o.vx, o.vy, o.vz);
+            }
+            if (rust == null) simulation.step(this);
         }
         Arrays.fill(running, 0, nozzles, null);
         nozzles = total;
-        if (particles() > 0) {
-            if (mesh == null) mesh = new JetMesh();
-            simulation.mesh(mesh, eye.getX(), eye.getY(), eye.getZ(), fast);
-        } else mesh = null;
+        if (rust != null) rust.jets(x, y, z, amount, fast, this, this, mesh);
+        else simulation.mesh(mesh, x, y, z, fast);
+    }
+
+    @Override public int sample(int x, int y, int z, FloatBuffer boxes) {
+        pos.set(x, y, z);
+        var state = level.getBlockState(pos);
+        if (state.is(Blocks.WATER) && state.getFluidState().isSource() && !hidden.contains(pos.asLong())) return -2;
+        var shape = state.getCollisionShape(level, pos);
+        if (shape.isEmpty()) return 0;
+        if (shape == Shapes.block()) return -1;
+        var bounds = shape.toAabbs();
+        if (boxes.remaining() < 1 + bounds.size() * 6) return -1;
+        int offset = boxes.position();
+        boxes.put(bounds.size());
+        for (var b : bounds) boxes.put((float) b.minX).put((float) b.minY).put((float) b.minZ)
+                .put((float) b.maxX).put((float) b.maxY).put((float) b.maxZ);
+        return offset;
     }
 
     @Override public boolean solid(double x, double y, double z) {
