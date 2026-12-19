@@ -1,5 +1,6 @@
 //! Water uses the same native library as goo and gas. No callbacks into the
 //! game while the solvers run. The Java owner confines a handle to one thread.
+mod flood;
 mod jets;
 mod mesh;
 mod waves;

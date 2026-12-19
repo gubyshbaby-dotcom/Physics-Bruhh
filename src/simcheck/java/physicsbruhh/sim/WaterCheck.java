@@ -29,6 +29,7 @@ final class WaterCheck {
     static void run() {
         scenarios(new WaterSurface());
         if (!NativeSim.available()) return;
+        flood();
         try (NativeWater rust = new NativeWater()) {
             System.out.println("Rust surface and free streams:");
             WaterSurface s = new WaterSurface();
@@ -36,6 +37,32 @@ final class WaterCheck {
             scenarios(s);
             JetCheck.nativeJets(rust);
         }
+    }
+
+    private static void flood() {
+        NativeFlood grid = new NativeFlood();
+        int centre = NativeFlood.COUNT / 2;
+        for (int i = 0; i < NativeFlood.COUNT; i++) {
+            boolean beach = i % NativeFlood.SIZE >= NativeFlood.HALF + 4;
+            grid.bed(i, beach ? 1 : -4);
+            grid.fill(i, beach ? 0 : 4);
+        }
+        SimCheck.check("native world wave starts", grid.begin(false, 9, 5, 1, 0), "");
+        float runup = 0, speed = 0, head = 0;
+        for (int t = 0; t < 80; t++) {
+            if (!grid.advance()) throw new AssertionError("flood step failed");
+            runup = Math.max(runup, grid.depth(centre + 7));
+            speed = Math.max(speed, grid.x(centre + 6));
+            head = Math.max(head, grid.head(centre + 4));
+        }
+        SimCheck.check("wave crosses a dry bank with forward momentum",
+                runup > 0.5 && speed > 1 && head > 2, runup + " m, " + speed + " m/s, head " + head);
+        NativeFlood whirl = new NativeFlood();
+        whirl.fill(centre, 4);
+        whirl.fill(centre+2, 4);
+        SimCheck.check("whirlpool draws in and pulls down",
+                whirl.begin(true, 8, 3.8f, 0, 0) && whirl.x(centre+2) < -1 && whirl.z(centre+2) > 1
+                        && whirl.head(centre) > whirl.head(centre+2), whirl.x(centre+2) + " m/s");
     }
 
     private static void scenarios(WaterSurface s) {
