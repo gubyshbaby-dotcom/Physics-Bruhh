@@ -1,21 +1,27 @@
+use super::flip::Grid;
 use super::mesh::Mesh;
-const LIMIT: usize = 1800;
+const LIMIT: usize = 12288;
+const STREAM: i32 = 0;
+const CREST: i32 = -1;
 const DT: f32 = 1.0 / 40.0;
 
 #[derive(Clone, Copy, Default)]
-struct Particle {
-    p: [f32; 3],
-    v: [f32; 3],
-    foam: f32,
+pub(super) struct Particle {
+    pub p: [f32; 3],
+    pub v: [f32; 3],
+    pub transport: [f32; 3],
+    pub foam: f32,
     age: u16,
-    next: usize,
+    sheet: bool,
+    group: i32,
 }
 
 /// Two 40 Hz substeps share one sparse terrain snapshot. Java fills just the
 /// requested cells, including local-space boxes of non-cubic blocks.
 pub struct Jets {
     particles: Vec<Particle>,
-    heads: Vec<usize>,
+    pub grid: Grid,
+    pub retain: bool,
     cells: Vec<usize>,
     keys: Vec<usize>,
     origin: [i32; 3],
@@ -28,7 +34,8 @@ impl Default for Jets {
     fn default() -> Self {
         Self {
             particles: Vec::with_capacity(LIMIT),
-            heads: vec![0; 8192],
+            grid: Grid::default(),
+            retain: false,
             cells: vec![usize::MAX; 64 * 64 * 64],
             keys: Vec::new(),
             origin: [0; 3],
@@ -42,10 +49,6 @@ impl Default for Jets {
 fn key([x, y, z]: [i32; 3]) -> usize {
     ((x + 32) + ((y + 32) << 6) + ((z + 32) << 12)) as usize
 }
-fn hash(x: i32, y: i32, z: i32) -> usize {
-    ((x.wrapping_mul(73856093) ^ y.wrapping_mul(19349663) ^ z.wrapping_mul(83492791)) & 8191)
-        as usize
-}
 fn random(seed: &mut u32) -> f32 {
     *seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
     (*seed >> 8) as f32 / 16777216.0
@@ -55,11 +58,8 @@ impl Jets {
         self.particles.len()
     }
 
-    pub fn prepare(&mut self, origin: [i32; 3], sources: &[f32], terrain: &mut [f32]) -> usize {
-        for k in self.keys.drain(..) {
-            self.cells[k] = usize::MAX;
-        }
-        let delta = [0, 1, 2].map(|i| (self.origin[i] - origin[i]) as f32);
+    fn rebase(&mut self, origin: [i32; 3]) {
+        let delta = [0, 1, 2].map(|i| (self.origin[i] as i64 - origin[i] as i64) as f32);
         self.origin = origin;
         self.particles.retain_mut(|p| {
             for i in 0..3 {
@@ -67,6 +67,82 @@ impl Jets {
             }
             p.p.iter().all(|v| v.abs() < 23.0)
         });
+    }
+
+    /// Stratified equal-mass markers, 2^3 per cell. A positive tag denotes
+    /// a conserved volume. Negative tags are the overturning lip of a surge.
+    pub fn volume(&mut self, origin: [i32; 3], group: i32, params: &[f32]) -> usize {
+        self.rebase(origin);
+        if params.is_empty() {
+            self.particles.retain(|p| group != 0 && p.group != group);
+            return 0;
+        }
+        let [nx, ny, nz] = [3, 4, 5].map(|k| (params[k] * 6.0).round().clamp(1.0, 192.0) as usize);
+        let count = nx * ny * nz;
+        if count + self.len() > LIMIT {
+            return 0;
+        }
+        let (sin, cos) = params[6].sin_cos();
+        let stride = |i: usize, n: usize| (i as f32 + 0.5 - 0.5 * n as f32) / 6.0;
+        let mut added = 0;
+        for i in 0..nx {
+            for j in 0..ny {
+                for k in 0..nz {
+                    let u = stride(i, nx);
+                    let w = stride(k, nz);
+                    let x = u * cos - w * sin;
+                    let z = u * sin + w * cos;
+                    let y = (j as f32 + 0.5) / 6.0;
+                    let mut pos = [params[0] + x, params[1] + y, params[2] + z];
+                    for a in &mut pos {
+                        *a += 0.045 * (random(&mut self.seed) - 0.5);
+                    }
+                    if pos.iter().any(|a| a.abs() > 22.0) {
+                        continue;
+                    }
+                    let mut v = [
+                        params[7] - z * params[10],
+                        params[8],
+                        params[9] + x * params[10],
+                    ];
+                    if group == CREST {
+                        let falloff = 1.0 - (u * 2.0 / params[3]).abs().powi(4);
+                        pos[1] -= params[11] * (1.0 - falloff);
+                        pos[1] += 0.19 * (1.9 * u).sin() + 0.12 * (4.1 * u).cos();
+                        let forward = 0.26 * (1.42 * u).sin() + 0.38 * y * y;
+                        pos[0] -= forward * sin;
+                        pos[2] += forward * cos;
+                        v[1] += (random(&mut self.seed) - 0.5) * 3.2 + 0.95 * (u * 1.35).sin();
+                        let curl = 0.76 + 0.43 * y / params[4];
+                        v[0] *= curl;
+                        v[2] *= curl;
+                        self.particles.push(Particle {
+                            p: pos,
+                            v,
+                            foam: 0.72,
+                            group,
+                            ..Particle::default()
+                        });
+                    } else {
+                        self.particles.push(Particle {
+                            p: pos,
+                            v,
+                            group,
+                            ..Particle::default()
+                        });
+                    }
+                    added += 1;
+                }
+            }
+        }
+        added
+    }
+
+    pub fn prepare(&mut self, origin: [i32; 3], sources: &[f32], terrain: &mut [f32]) -> usize {
+        for k in self.keys.drain(..) {
+            self.cells[k] = usize::MAX;
+        }
+        self.rebase(origin);
         let mut mark = |xyz: [f32; 3], r: i32| {
             let [x, y, z] = xyz.map(|v| v.floor() as i32);
             for k in z - r..=z + r {
@@ -135,60 +211,8 @@ impl Jets {
         }
     }
 
-    fn interact(&mut self) {
-        self.heads.fill(usize::MAX);
-        for i in 0..self.len() {
-            let (prior, rest) = self.particles.split_at_mut(i);
-            let a = &mut rest[0];
-            let [x, y, z] = a.p.map(|v| (v * 2.5).floor() as i32);
-            for u in x - 1..=x + 1 {
-                for v in y - 1..=y + 1 {
-                    for w in z - 1..=z + 1 {
-                        let mut j = self.heads[hash(u, v, w)];
-                        while j != usize::MAX {
-                            let b = &mut prior[j];
-                            j = b.next;
-                            let delta = [0, 1, 2].map(|k| a.p[k] - b.p[k]);
-                            let r2 = delta.iter().map(|d| d * d).sum::<f32>();
-                            if !(1e-8..0.16).contains(&r2) {
-                                continue;
-                            }
-                            let r = r2.sqrt();
-                            let weight = 1.0 - 2.5 * r;
-                            // Impact between two converging streams. The normal impulse
-                            // converts relative motion into a spreading sheet. Only a
-                            // sharp collision entrains enough air to throw off drops.
-                            let approach =
-                                (0..3).map(|k| delta[k] * (b.v[k] - a.v[k])).sum::<f32>() / r;
-                            let shock = (approach - 2.8).max(0.0) * weight;
-                            if shock > 0.6 {
-                                let froth = (0.32 * shock).min(1.0);
-                                a.foam = a.foam.max(froth);
-                                b.foam = b.foam.max(froth);
-                                if shock > 2.0 && self.impacts.len() < 2 {
-                                    self.impacts.push([a.p[0], a.p[1], a.p[2], approach, 0.0]);
-                                }
-                            }
-                            let pressure =
-                                (weight * ((0.176 - r) * 1.67).max(-0.009) + 0.31 * shock) / r;
-                            for k in 0..3 {
-                                let impulse =
-                                    delta[k] * pressure + 0.029 * weight * (b.v[k] - a.v[k]);
-                                a.v[k] += impulse;
-                                b.v[k] -= impulse;
-                            }
-                        }
-                    }
-                }
-            }
-            let h = hash(x, y, z);
-            a.next = self.heads[h];
-            self.heads[h] = i;
-        }
-    }
-
-    fn material(&self, xyz: [f32; 3], terrain: &[f32]) -> i32 {
-        let i = self.cells[key(xyz.map(|v| v.floor() as i32))];
+    fn material(cells: &[usize], xyz: [f32; 3], terrain: &[f32]) -> i32 {
+        let i = cells[key(xyz.map(|v| v.floor() as i32))];
         if i == usize::MAX {
             return -1;
         }
@@ -207,49 +231,48 @@ impl Jets {
         0
     }
 
-    fn advance(&mut self, mut p: Particle, terrain: &[f32]) -> Option<Particle> {
-        p.age += 1;
-        if p.age > 108 {
-            return None;
-        }
-        p.foam *= 0.96;
-        p.v[1] -= 9.81 * DT;
-        p.v = p.v.map(|v| v.clamp(-17.0, 17.0));
-        let steps = 1 + (p.v.iter().map(|v| v.abs()).fold(0.0f32, f32::max) * DT / 0.18) as usize;
+    fn advance(&mut self, mut p: Particle, terrain: &[f32], dt: f32) -> Option<Particle> {
+        let max = p.transport.iter().map(|u| u.abs()).fold(0.0f32, f32::max);
+        let steps = 1 + (max * dt / 0.055) as usize;
+        let mut hit = 0.0f32;
         for _ in 0..steps {
-            let mut hit = 0.0f32;
             for k in [0, 2, 1] {
                 let mut q = p.p;
-                q[k] += p.v[k] * DT / steps as f32;
-                let next = q[k];
-                if k == 1 {
-                    q[k] -= 0.075;
-                }
-                if self.material(q, terrain) == -1 {
+                q[k] += p.transport[k] * dt / steps as f32;
+                let mut edge = q;
+                edge[k] += 0.055 * p.transport[k].signum();
+                if Self::material(&self.cells, edge, terrain) == -1
+                    || Self::material(&self.cells, q, terrain) == -1
+                {
                     hit = hit.max(p.v[k].abs());
-                    p.v[k] *= if k == 1 { -0.065 } else { -0.13 };
-                    if k == 1 {
-                        p.v[0] *= 0.978;
-                        p.v[2] *= 0.978;
-                    }
+                    p.v[k] = 0.0;
+                    p.transport[k] = 0.0;
                 } else {
-                    p.p[k] = next;
+                    p.p[k] = q[k];
                 }
             }
-            if hit > 1.7 {
-                let kick = 0.48 * hit;
-                p.v[0] += (random(&mut self.seed) - 0.5) * kick;
-                p.v[2] += (random(&mut self.seed) - 0.5) * kick;
-                p.foam = (hit * 0.21).min(1.0);
-                if self.impacts.len() < 12 {
-                    self.impacts.push([p.p[0], p.p[1], p.p[2], hit, 0.0]);
-                }
-            }
-            if p.v[1] <= 0.0 && self.material(p.p, terrain) == -2 {
+            if p.transport[1] <= 0.0 && Self::material(&self.cells, p.p, terrain) == -2 {
                 if self.impacts.len() < 32 {
-                    self.impacts.push([p.p[0], p.p[1], p.p[2], -p.v[1], 1.0]);
+                    self.impacts
+                        .push([p.p[0], p.p[1], p.p[2], -p.transport[1], 1.0]);
                 }
                 return None;
+            }
+        }
+        let mut below = p.p;
+        below[1] -= 0.135;
+        p.sheet = Self::material(&self.cells, below, terrain) == -1;
+        if p.sheet {
+            // Dissipate tangential motion in contact with rough ground.
+            let drag = 1.0 / (1.0 + 2.4 * dt);
+            p.v[0] *= drag;
+            p.v[2] *= drag;
+        }
+        if hit > 1.5 || p.foam > 0.82 && p.age % 6 == 0 {
+            p.foam = p.foam.max((hit * 0.17).min(1.0));
+            if self.impacts.len() < 12 {
+                self.impacts
+                    .push([p.p[0], p.p[1], p.p[2], hit.max(4.0 * p.foam), 0.0]);
             }
         }
         Some(p)
@@ -262,20 +285,170 @@ impl Jets {
                 self.emit(s, amount);
             }
             self.clock = self.clock.wrapping_add(1);
-            self.interact();
-            for i in (0..self.len()).rev() {
-                if let Some(p) = self.advance(self.particles[i], terrain) {
-                    self.particles[i] = p;
-                } else {
-                    self.particles.swap_remove(i);
+            let cells = &self.cells;
+            let keep = self.retain;
+            self.particles.retain_mut(|p| {
+                p.age = p.age.saturating_add(1);
+                (p.group != STREAM || keep || p.age <= 108)
+                    && (p.group != CREST || p.age <= 66)
+                    && Self::material(cells, p.p, terrain) != -1
+            });
+            let speed = self
+                .particles
+                .iter()
+                .flat_map(|p| p.v)
+                .map(f32::abs)
+                .fold(0.0, f32::max);
+            let substeps = (speed * DT * 3.0 / 0.92).ceil().clamp(1.0, 2.0) as usize;
+            let dt = DT / substeps as f32;
+            for _ in 0..substeps {
+                let cells = &self.cells;
+                self.grid.step(
+                    &mut self.particles,
+                    |p| Self::material(cells, p, terrain) == -1,
+                    dt,
+                    fast,
+                );
+                for i in (0..self.len()).rev() {
+                    if let Some(p) = self.advance(self.particles[i], terrain, dt) {
+                        self.particles[i] = p;
+                    } else {
+                        self.particles.swap_remove(i);
+                    }
                 }
             }
         }
-        self.mesh.begin(fast);
-        for p in &self.particles {
-            self.mesh
-                .add(p.p, (p.foam + (-p.v[1] - 1.0).max(0.0) * 0.067).min(1.0));
+        // Reduce only surface sampling if a very dispersed pour would
+        // exceed the upload budget. Do not truncate a mesh mid-surface.
+        let mut scale = if fast
+            || self.len() > 7500
+            || self
+                .particles
+                .iter()
+                .any(|p| p.p.iter().any(|x| x.abs() > 19.9))
+        {
+            4.0
+        } else {
+            6.0
+        };
+        loop {
+            self.mesh.begin(scale);
+            for p in &self.particles {
+                self.mesh.add(
+                    p.p,
+                    (p.foam + (-p.v[1] - 2.0).max(0.0) * 0.043).min(1.0),
+                    p.sheet,
+                );
+                if self.mesh.overflow {
+                    break;
+                }
+            }
+            if !self.mesh.overflow {
+                self.mesh.finish();
+            }
+            if !self.mesh.overflow {
+                break;
+            }
+            if scale <= 1.5 {
+                self.mesh.begin(scale);
+                break;
+            }
+            scale = match scale as i32 {
+                6 => 4.0,
+                4 => 3.0,
+                3 => 2.0,
+                _ => 1.5,
+            };
         }
-        self.mesh.finish();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn frame(j: &mut Jets, terrain: &mut [f32], block: impl Fn(i32, i32, i32) -> bool) {
+        let n = j.prepare([0; 3], &[], terrain);
+        for v in &mut terrain[..n] {
+            let k = *v as i32;
+            *v = if block((k & 63) - 32, ((k >> 6) & 63) - 32, (k >> 12) - 32) {
+                -1.0
+            } else {
+                0.0
+            };
+        }
+        j.tick(&[], 6, terrain, false);
+    }
+
+    #[test]
+    fn falling_volume_conserves_markers_and_projects_pressure() {
+        let mut j = Jets::default();
+        let mut buf = vec![0.0; 64 * 64 * 64];
+        let count = j.volume([0; 3], 1, &[0., 2., 0., 2., 2., 2., 0., 2., 0., 0., 0., 0.]);
+        assert_eq!(count, 1728);
+        let mut max_div = 0.0f32;
+        let mut projected = 0;
+        for _ in 0..110 {
+            frame(&mut j, &mut buf, |x, y, z| {
+                y < 0 || y >= 6 || !(-2..2).contains(&x) || !(-2..2).contains(&z)
+            });
+            assert_eq!(j.len(), count);
+            assert!(j.particles.iter().all(|p| p.p[0].abs() < 2.
+                && p.p[2].abs() < 2.
+                && (0.0..6.0).contains(&p.p[1])
+                && p.v.iter().all(|x| x.is_finite())));
+            assert!(!j.mesh.overflow && !j.mesh.faces.is_empty());
+            max_div = max_div.max(j.grid.divergence);
+            if j.grid.divergence > 0.1 && j.grid.residual < 0.15 * j.grid.divergence {
+                projected += 1;
+            }
+        }
+        assert!(
+            max_div > 1.0 && projected >= 8,
+            "max divergence {max_div}, projected frames {projected}"
+        );
+        assert!(j.particles.iter().map(|p| p.p[1]).sum::<f32>() / (count as f32) < 0.7);
+    }
+
+    #[test]
+    fn two_layers_pass_above_and_below_one_shelf() {
+        let mut j = Jets::default();
+        let mut buf = vec![0.0; 64 * 64 * 64];
+        for id in 1..=2 {
+            j.volume(
+                [0; 3],
+                id,
+                &[
+                    -1.,
+                    (id - 1) as f32 * 3.0 + 0.2,
+                    0.,
+                    1.,
+                    1.,
+                    1.,
+                    0.,
+                    6.,
+                    0.,
+                    0.,
+                    0.,
+                    0.,
+                ],
+            );
+        }
+        for _ in 0..9 {
+            frame(&mut j, &mut buf, |_, y, _| y < 0 || y == 2);
+            assert_eq!(j.len(), 432);
+            assert!(j.particles.iter().all(|p| if p.group == 1 {
+                p.p[1] < 2.
+            } else {
+                p.p[1] >= 3.
+            }));
+        }
+        assert!(j.particles.iter().filter(|p| p.p[0] > 0.).count() > 350);
+        j.volume([0; 3], 1, &[]);
+        assert_eq!(j.len(), 216);
+        let before = j.particles[0].p;
+        j.rebase([10, 1, 1]);
+        assert!((j.particles[0].p[0] - before[0] + 10.0).abs() < 1e-5);
+        j.volume([0; 3], 0, &[]);
+        assert_eq!(j.len(), 0);
     }
 }

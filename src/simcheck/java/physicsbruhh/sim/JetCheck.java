@@ -62,6 +62,26 @@ final class JetCheck implements WaterJet.World {
         }
         SimCheck.check("native jet hits wall", world.wallHits > 100 && world.distance <= 2 && closed(mesh),
                 world.wallHits + " hits");
+
+        rust.remove(X, 3, Z, 0);
+        int a = rust.volume(X, 3, Z, 1, -1, 0, 0, 2, 2, 2, 0, 3, 0, 0, 1, 0);
+        int b = rust.volume(X, 3, Z, 2, 1, 0, 0, 1, 1, 1, 0, -3, 0, 0, -1, 0);
+        int over = rust.volume(X, 3, Z, 3, 0, 0, 0, 6, 6, 6, 0, 0, 0, 0, 0, 0);
+        SimCheck.check("native FLIP pours are independent and an oversize pour is rejected",
+                a == 1728 && b == 216 && over == 0 && rust.particles() == a+b, a + " + " + b);
+        NativeWater.Terrain tank = (x, y, z, boxes) -> y < 0 || y >= 7 || x < X-4 || x >= X+4 || z < Z-4 || z >= Z+4 ? -1 : 0;
+        int projected = 0;
+        for (int tick = 0; tick < 85; tick++) {
+            rust.jets(X + tick%3, 3, Z, 4, false, tank, world, mesh);
+            if (rust.divergence() > 0.1 && rust.residual() < rust.divergence()*0.2) projected++;
+        }
+        SimCheck.check("3D FLIP projects the velocity and keeps a closed volume after rebasing",
+                rust.particles() == a+b && projected > 8 && rust.activeCells() > 10 && closed(mesh),
+                projected + " projected frames, " + rust.particles() + " markers, " + mesh.quads + " quads");
+        rust.remove(X, 3, Z, 2);
+        SimCheck.check("undo removes only the last FLIP group", rust.particles() == a, "");
+        rust.remove(X, 3, Z, 0);
+        SimCheck.check("clear removes all FLIP groups", rust.particles() == 0 && rust.activeCells() == 0, "");
     }
 
     static void run() {

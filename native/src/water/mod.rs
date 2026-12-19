@@ -1,5 +1,6 @@
 //! Water uses the same native library as goo and gas. No callbacks into the
 //! game while the solvers run. The Java owner confines a handle to one thread.
+mod flip;
 mod flood;
 mod jets;
 mod mesh;
@@ -135,6 +136,7 @@ pub extern "system" fn Java_physicsbruhh_sim_NativeWater_nJets(
     amount: jint,
     cells: JByteBuffer,
     fast: jboolean,
+    retain: jboolean,
     output: JByteBuffer,
 ) -> jint {
     guard(|| unsafe {
@@ -143,17 +145,21 @@ pub extern "system" fn Java_physicsbruhh_sim_NativeWater_nJets(
         }
         let j = world(h)?.jets.as_mut()?;
         let s = floats(&env, &outlets)?.get(..n as usize * 6)?;
+        j.retain = retain != 0;
         j.tick(s, amount as usize, floats(&env, &cells)?, fast != 0);
         let out = floats(&env, &output)?;
         let mesh = &j.mesh;
-        let size = 3 + j.impacts.len() * 5 + mesh.faces.len() * 4 + mesh.points.len() * 7;
+        let size = 6 + j.impacts.len() * 5 + mesh.faces.len() * 4 + mesh.points.len() * 7;
         if out.len() < size {
             return None;
         }
         out[0] = j.impacts.len() as f32;
         out[1] = mesh.faces.len() as f32;
         out[2] = mesh.points.len() as f32;
-        let mut i = 3;
+        out[3] = j.grid.active() as f32;
+        out[4] = j.grid.divergence;
+        out[5] = j.grid.residual;
+        let mut i = 6;
         for hit in &j.impacts {
             out[i..i + 5].copy_from_slice(hit);
             i += 5;
@@ -169,6 +175,36 @@ pub extern "system" fn Java_physicsbruhh_sim_NativeWater_nJets(
             i += 7;
         }
         Some(j.len() as jint)
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_physicsbruhh_sim_NativeWater_nVolume(
+    env: JNIEnv,
+    _: JClass,
+    h: jlong,
+    x: jint,
+    y: jint,
+    z: jint,
+    group: jint,
+    params: JByteBuffer,
+    remove: jboolean,
+) -> jint {
+    guard(|| unsafe {
+        let j = world(h)?.jets.get_or_insert_with(jets::Jets::default);
+        let s = if remove != 0 {
+            &[][..]
+        } else {
+            &floats(&env, &params)?[..12]
+        };
+        if s.iter().any(|a| !a.is_finite() || a.abs() > 48.0) {
+            return None;
+        }
+        if !s.is_empty() && (s[3..6].iter().any(|d| *d <= 0.0) || group == 0 || group < -1) {
+            return None;
+        }
+        let added = j.volume([x, y, z], group, s);
+        Some((j.len() << 16 | added) as jint)
     })
 }
 

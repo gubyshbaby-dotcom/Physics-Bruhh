@@ -15,7 +15,29 @@ public final class NativeWater implements AutoCloseable {
     private final ByteBuffer outlets = buffer(16 * 6);
     private final FloatBuffer sources = outlets.asFloatBuffer();
     private ByteBuffer terrain, result;
-    private int particles;
+    private final ByteBuffer volume = buffer(12);
+    private int particles, cells;
+    private float divergence, residual;
+    public boolean retain;
+
+    public int activeCells() { return cells; }
+    public float divergence() { return divergence; }
+    public float residual() { return residual; }
+
+    /** Local centre of the base, dimensions, yaw in radians, velocity, angular
+     * velocity and lateral crest drop. Negative group is reserved for surf. */
+    public int volume(int x, int y, int z, int group, float... params) {
+        if (params.length != 12) throw new IllegalArgumentException("Expected 12 volume parameters");
+        volume.asFloatBuffer().put(params);
+        int counts = check(nVolume(handle, x, y, z, group, volume, false));
+        particles = counts >>> 16;
+        return counts & 65535;
+    }
+
+    public void remove(int x, int y, int z, int group) {
+        particles = check(nVolume(handle, x, y, z, group, volume, true)) >>> 16;
+        if (particles == 0) { cells = 0; divergence = residual = 0; }
+    }
 
     public NativeWater() {
         if (!NativeSim.available() || (handle = nCreate()) == 0) throw new IllegalStateException(NativeSim.loadMessage());
@@ -62,7 +84,7 @@ public final class NativeWater implements AutoCloseable {
     public void jets(int x, int y, int z, int amount, boolean fast, Terrain world, WaterJet.World sink, JetMesh mesh) {
         if (terrain == null) {
             terrain = buffer(262144);
-            result = buffer(3 + 32 * 5 + JetMesh.MAX_QUADS * 4 + JetMesh.MAX_VERTICES * 7);
+            result = buffer(6 + 32 * 5 + JetMesh.MAX_QUADS * 4 + JetMesh.MAX_VERTICES * 7);
         }
         int count = sources.position() / 6;
         int n = check(nPrepare(handle, x, y, z, outlets, count, terrain));
@@ -71,13 +93,16 @@ public final class NativeWater implements AutoCloseable {
             int k = (int) map.get(i);
             map.put(i, world.sample(x + (k & 63) - 32, y + (k >> 6 & 63) - 32, z + (k >> 12) - 32, map));
         }
-        particles = check(nJets(handle, outlets, count, amount, terrain, fast, result));
+        particles = check(nJets(handle, outlets, count, amount, terrain, fast, retain, result));
         sources.clear();
         mesh.x = x; mesh.y = y; mesh.z = z;
         FloatBuffer data = result.asFloatBuffer();
         int hits = (int) data.get();
         mesh.quads = (int) data.get();
         mesh.vertices = (int) data.get();
+        cells = (int)data.get();
+        divergence = data.get();
+        residual = data.get();
         for (int i = 0; i < hits; i++) {
             sink.impact(x + (double) data.get(), y + (double) data.get(), z + (double) data.get(), data.get(), data.get() > 0);
         }
@@ -95,5 +120,6 @@ public final class NativeWater implements AutoCloseable {
     private static native int nWaves(long h, ByteBuffer pushes, int count);
     private static native int nWrite(long h, int eyeY, ByteBuffer rgba);
     private static native int nPrepare(long h, int x, int y, int z, ByteBuffer outlets, int n, ByteBuffer cells);
-    private static native int nJets(long h, ByteBuffer outlets, int n, int amount, ByteBuffer cells, boolean fast, ByteBuffer output);
+    private static native int nVolume(long h, int x, int y, int z, int group, ByteBuffer params, boolean remove);
+    private static native int nJets(long h, ByteBuffer outlets, int n, int amount, ByteBuffer cells, boolean fast, boolean retain, ByteBuffer output);
 }

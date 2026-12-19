@@ -20,6 +20,7 @@ pub struct Mesh {
     pub points: Vec<[f32; 7]>,
     pub faces: Vec<[u32; 4]>,
     scale: f32,
+    pub overflow: bool,
 }
 
 impl Default for Mesh {
@@ -31,18 +32,20 @@ impl Default for Mesh {
             points: Vec::new(),
             faces: Vec::new(),
             scale: 6.0,
+            overflow: false,
         }
     }
 }
 impl Mesh {
-    pub fn begin(&mut self, fast: bool) {
+    pub fn begin(&mut self, scale: f32) {
         for s in self.touched.drain(..) {
             self.field[s] = Voxel::default();
         }
         self.wet.clear();
         self.points.clear();
         self.faces.clear();
-        self.scale = if fast { 4.0 } else { 6.0 };
+        self.scale = scale;
+        self.overflow = false;
     }
     fn index(&self, k: i32) -> usize {
         let mut i = ((k as u32).wrapping_mul(0x9e3779b9) >> 15) as usize;
@@ -59,19 +62,23 @@ impl Mesh {
         }
         i
     }
-    pub fn add(&mut self, xyz: [f32; 3], air: f32) {
+    pub fn add(&mut self, xyz: [f32; 3], air: f32, sheet: bool) {
         let [a, b, c] = xyz.map(|v| v * self.scale + 128.0);
         if [a, b, c].iter().any(|v| !(6.0..=249.0).contains(v)) || self.touched.len() > 64000 {
+            self.overflow = true;
             return;
         }
-        let r = self.scale * 0.355;
+        // A shallow puddle spreads laterally at the floor. An anisotropic
+        // kernel avoids turning a thin continuous film into rows of beads.
+        let r = (self.scale * if sheet { 0.51 } else { 0.355 }).max(1.35);
+        let vertical = if sheet { 2.4 } else { 1.0 };
         let inv = 1.0 / (r * r);
         let range = |v: f32| ((v - r) as i32 + 1)..=((v + r) as i32);
         for x in range(a) {
             let dx = x as f32 - a;
             for y in range(b) {
                 let dy = y as f32 - b;
-                let xy = dx * dx + dy * dy;
+                let xy = dx * dx + vertical * dy * dy;
                 for z in range(c) {
                     let dz = z as f32 - c;
                     let w = 1.0 - (xy + dz * dz) * inv;
@@ -97,6 +104,7 @@ impl Mesh {
                 || self.points.len() + 24 > 26000
                 || self.touched.len() > 95000
             {
+                self.overflow = true;
                 break;
             }
             let k = self.wet[i];
