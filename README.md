@@ -17,6 +17,9 @@ being rigid cubes:
 
 Everything is on by default for the vanilla `honey_block` and `slime_block`.
 
+**Water** pours over ledges, splashes into pools and foams on the crests of waves. You can also
+place a continuous jet in midair and set its launch velocity. See [Water](#water).
+
 **Lava** that finds room to flow lets go of its block and oozes out as one thick, glowing body
 that pours, creeps, crusts over and cools; lava that stands is one smooth surface that heaves and
 bubbles. See [Lava](#lava).
@@ -139,6 +142,106 @@ Slime and honey contraptions (flying machines, block conveyors) do not work whil
 
 What cannot be kept: goo is not solid, so nothing can stand on top of it, and pistons do not
 drag neighbouring blocks along with it.
+
+## Water
+
+Place a bucket of water above a ledge. Nearby outlets feed a stream of particles which accelerate
+under gravity, exchange momentum, hit the terrain and spread across shelves. The mod rebuilds a
+smooth surface from their density. When the stream hits a pool, it sends waves and foam out
+from the actual point of impact. Ordinary water blocks still control swimming, buckets and world
+updates, so the visible stream can diverge from the blocks that affect a swimmer.
+
+### Water sandbox
+
+Open `/waterlook lab` while looking across a pool or the sea. The panel leaves the game running.
+Distance is measured horizontally in the direction you face. Position yourself above open water
+and leave room between the experiment and the edge of the simulation.
+
+| Tool | What to try |
+| --- | --- |
+| Jet | Choose speed, height, heading and pitch. Add several crossing streams. |
+| Collision | Fire two opposing jets four blocks apart. Increase speed to throw spray from the collision. |
+| Whirlpool | Choose radius, speed and rotation. The radial pressure gradient balances the swirling current. |
+| Tsunami | Choose the initial amplitude and width. A heading of zero sends the front toward you. Repeat to combine waves. |
+
+Use **Add** to place each experiment. **Close** leaves the sources running. **Undo** removes the
+last addition and **Clear** stops all sandbox emitters. Existing drops finish falling. Removing
+a wave or whirlpool resets the surface field. Sandbox experiments are local to the client and
+are cleared on leaving the world. The separate persistent source below also affects gameplay.
+
+| Colliding streams | Whirlpool | Wave front |
+| --- | --- | --- |
+| ![Opposing nozzles](docs/water/collision.png) | ![Vortex in a pool](docs/water/vortex.png) | ![A travelling wave](docs/water/surge.png) |
+
+### Make a continuous jet
+
+With commands enabled, stand on dry ground facing east and run the following command. Leave
+about seven blocks clear in front of you.
+
+```mcfunction
+/summon physicsbruhh:water_source ~1 ~1 ~ {Vx:5.5f,Vy:2f,Vz:0f}
+```
+
+The invisible source is saved with the world and keeps emitting without a water block. Set
+`Vx`, `Vy` and `Vz` in blocks per second along east, up and south. Negative values reverse the
+direction. Speed is capped at 12 blocks per second. Omitting the three values gives a vertical
+fountain. To remove the nearest source within 16 blocks, run
+
+```mcfunction
+/kill @e[type=physicsbruhh:water_source,distance=..16,sort=nearest,limit=1]
+```
+
+The server traces the main jet until it hits a solid surface or a source fluid. It pushes loose
+items and creatures and puts out burning entities along that path. The client handles the finer
+detail, including splash droplets and runoff after impact. Water from these emitters never places
+blocks or permanently fills a dry room.
+
+| Water from a wall under pressure | Fountain on a dry floor |
+| --- | --- |
+| ![Jet leaving a stone opening and hitting the pool](docs/water/jet.png) | ![A fountain arching over dry stone](docs/water/fountain.png) |
+
+### Pools, rivers and oceans
+
+Water absorbs light with depth. Warm seas have clear turquoise shallows and sun patterns on
+the bottom, cold oceans have a deeper blue and swamps have suspended silt and much less swell.
+The properties blend at biome boundaries. Four wind waves combine with local disturbances
+from rain, moving boats, swimmers and falling objects. Steep crests and impacts trap air, and
+the current carries foam away as it fades.
+
+| Warm ocean | Swamp, same camera and pool |
+| --- | --- |
+| ![Clear water with sunlight on the sand](docs/water/warm-ocean.png) | ![Murky green water with a calm surface](docs/water/swamp.png) |
+
+### Performance and limits
+
+The default physics engine is Rust. It receives a batch of nearby collision shapes through JNI
+and returns a surface mesh and impact events. Java can run the same simulation if the native
+library is missing. The shader option keeps free streams on the CPU.
+
+- `/waterlook compute` uses OpenGL or Vulkan compute shaders for a 256 × 256 surface grid
+  with eight substeps per game tick. Whirlpools and wave fronts automatically request this mode.
+  If compute is unavailable, the CPU handles ordinary waves and the panel reports the limitation.
+- The GPU solver uses the linearised shallow-water equations with staggered velocities, depth
+  sampled down to 6.375 blocks, reflecting shorelines and damped outer edges. A tsunami starts
+  as a travelling elevation pulse with a trough. Its speed depends on depth. This model does
+  not predict coastal inundation, breaking waves overturning or erosion.
+- `/waterlook on` enables the full effect by default. Refraction and reflections use the current
+  frame, with a sky fallback when a reflection leaves the picture.
+- `/waterlook fast` skips the background and depth copies, reduces mesh resolution and emits
+  fewer particles. `/waterlook info` reports active sources, particles, faces and CPU time per tick.
+- `/waterlook off` restores the game's water. This setting is local and remembered. An active
+  shader pack also takes over water rendering. Custom jets are then invisible and their server
+  effects continue until their sources are removed.
+- The client simulates the nearest water surface at each position in a moving 32 × 32 block
+  area. The CPU grid has 128 × 128 cells at 40 Hz. The wave solver sleeps when undisturbed. Distant water uses a simpler mesh.
+- Up to eight nearby natural outlets and eight placed or sandbox sources share 1,800 particles and 96 spray
+  drops. Stand within 16 blocks of a placed source to see its jet. Runoff particles expire after
+  2.7 seconds. Natural outlet speed depends on the water height above the opening. This is a
+  local approximation of head pressure, with no simulation of enclosed pipe networks.
+
+The numerical GPU smoke test runs with `python tools/rig/water.py` from the repository root.
+It needs NumPy, ModernGL and an EGL compute context. It checks wave speed at two depths,
+shoreline isolation, vortex drawdown and the texture sent to the renderer.
 
 ## Smoke and fire
 
@@ -323,6 +426,7 @@ surface instead.
 
 | Part | Where | What it does |
 | --- | --- | --- |
+| Water | `native/src/water/` and `shaders/core/water.comp` | Particle interactions, terrain collisions, surface nets and a moving wave grid. The optional compute path shares the gas solver’s graphics backends. |
 | Simulation core | `native/` (Rust) | Position-based fluid with a spring network on top: springs that creep and tear make honey, permanent springs make slime. Collides with block boxes, moving piston parts and creatures, sticks to surfaces, builds the surface mesh. Runs on several threads; the result does not depend on how many. |
 | Java twin | `src/main/java/physicsbruhh/sim/JavaSim.java` | The same algorithm in plain Java, single-threaded. Used when the native library cannot be loaded. CI checks that the two agree on the scenarios in `src/simcheck`. |
 | Server side | `GooEvents`, `GooEntity`, `GooCommands` | Decides when a block becomes goo (placement, piston about to move it), keeps a small marker entity so it is saved and synced, applies the blocks' effects to mobs and falls, runs `/goo clear`. |
@@ -400,8 +504,8 @@ the `physicsbruhh-jar` artifact:
    in a pit, next to and on top of other goo) and checks that each stays in one piece, also when
    the block is made to linger in the client's world after its goo has arrived, opens a wall in
    front of lava in two places and checks that the lava lets go, is drawn, burns the pig it comes
-   down on and becomes a block again in the pit it runs into, and saves
-   screenshots (artifact `clienttest`; a commit message containing `[shots]` also prints them
+   down on and becomes a block again in the pit it runs into. It also checks a splash in a pool
+   across a section boundary and a continuous water source, then saves screenshots (artifact `clienttest`; a commit message containing `[shots]` also prints them
    into the log as text).
 
 A second workflow, "Shader packs" (`.github/workflows/shaderpacks.yml`), is run by hand from the
