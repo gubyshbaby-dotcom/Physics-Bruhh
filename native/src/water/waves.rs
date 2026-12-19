@@ -141,7 +141,7 @@ impl Waves {
             return;
         }
         let (cx, cz) = (x * 4.0 - 0.5, z * 4.0 - 0.5);
-        let r = (radius * 4.0).clamp(1.5, 10.0);
+        let r = (radius.abs() * 4.0).clamp(1.5, 10.0);
         for j in (cz - r) as usize..=((cz + r) as usize).min(N - 1) {
             for i in (cx - r) as usize..=((cx + r) as usize).min(N - 1) {
                 let a = j * N + i;
@@ -152,6 +152,12 @@ impl Waves {
                 }
                 let k = (1.0 - q) * (1.0 - q);
                 let p = &mut self.grid[a];
+                // A negative radius is a bubble dose, independent of the
+                // wave impulse. Repeated impacts fill the remaining area.
+                if radius < 0. {
+                    p.foam += (1. - p.foam) * (k * impulse).clamp(0., 1.);
+                    continue;
+                }
                 p.speed = (p.speed + impulse * k * (1.0 - 4.0 * q)).clamp(-5.0, 5.0);
                 p.foam = p.foam.max((k * (impulse.abs() - 0.35) * 0.55).min(1.0));
             }
@@ -162,8 +168,8 @@ impl Waves {
         for p in pushes.chunks_exact(4) {
             self.push(p[0], p[1], p[2], p[3]);
         }
-        // Double buffer each symplectic step. The first step also transports foam
-        // upwind and saves the previous frame for interpolation in the shader.
+        // Double buffer each symplectic step. Transport foam upwind on both
+        // steps and keep the previous height for interpolation in the shader.
         for step in 0..2 {
             for (i, &m) in self.links.iter().enumerate() {
                 if m == 0 {
@@ -178,17 +184,20 @@ impl Waves {
                 let speed = 0.962 * (s.speed + ACCEL * lap - DT * 4.0 * s.h);
                 let breaking = (-lap * 5.0 + speed.abs() * 0.22 - 0.4).max(0.0);
                 let mut foam = s.foam;
-                if step == 0 && self.currents {
+                if self.currents {
                     let [x, z] = self.drift[column(i)];
                     let fx = if x > 0.0 { w.foam } else { e.foam };
                     let fz = if z > 0.0 { n.foam } else { b.foam };
-                    foam = foam + x.abs() * (fx - foam) + z.abs() * (fz - foam);
+                    foam += 0.5 * (x.abs() * (fx - foam) + z.abs() * (fz - foam));
                 }
+                // D=0.22 m²/s on a 0.25 m grid. Reflect at each dry
+                // face. A finite lifetime leaves a wake after impact.
+                let diffusion = w.foam + e.foam + n.foam + b.foam - 4. * s.foam;
                 self.scratch[i] = State {
                     h: (s.h + DT * speed).clamp(-0.22, 0.22),
                     old: if step == 0 { s.h } else { s.old },
                     speed,
-                    foam: (foam * 0.972 + breaking * 0.25).min(1.0),
+                    foam: ((foam + 0.088 * diffusion) * 0.984 + breaking * 0.24).clamp(0., 1.),
                 };
             }
             std::mem::swap(&mut self.grid, &mut self.scratch);

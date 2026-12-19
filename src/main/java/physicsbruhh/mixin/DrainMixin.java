@@ -16,10 +16,16 @@ import physicsbruhh.WaterDrain;
 
 @Mixin(FlowingFluid.class)
 abstract class DrainMixin {
+    @Inject(method="tick",at=@At("HEAD"),cancellable=true)
+    private void physicsbruhh$finite(ServerLevel level, BlockPos p, BlockState state,
+                                    FluidState fluid, CallbackInfo info) {
+        if (state.getBlock() instanceof physicsbruhh.BasinWater) info.cancel();
+    }
+
     @Inject(method="spreadTo",at=@At("HEAD"),cancellable=true)
     private void physicsbruhh$drain(LevelAccessor access, BlockPos p, BlockState state,
                                       Direction dir, FluidState target, CallbackInfo info) {
-        if ((Object)this instanceof WaterFluid && access instanceof ServerLevel level && state.isAir()
-                && WaterDrain.open(level,p,dir)) info.cancel();
+        if ((Object)this instanceof WaterFluid && access instanceof ServerLevel level && (state.getBlock() instanceof physicsbruhh.BasinWater
+                || state.isAir() && WaterDrain.open(level,p,dir))) info.cancel();
     }
 }

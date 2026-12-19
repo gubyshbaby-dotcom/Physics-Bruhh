@@ -14,7 +14,31 @@ pub(super) struct Particle {
     pub foam: f32,
     age: u16,
     sheet: bool,
+    detached: bool,
+    immersed: f32,
     group: i32,
+}
+
+impl Particle {
+    fn spray(&self) -> bool {
+        self.group == CREST && self.age >= 5 || self.detached && !self.sheet
+    }
+    pub(super) fn surface_motion(&mut self, mass: f32, pic: [f32; 3], speed2: f32) {
+        if self.group != SPILL && self.group != STREAM {
+            return;
+        }
+        let rim = (1. - mass / 6.).clamp(0., 1.);
+        if self.age > 3 && !self.sheet && speed2 > 16. {
+            // Hysteresis prevents spray flickering back into the surface.
+            self.detached = mass < if self.detached { 2.35 } else { 1.38 };
+            for a in 0..3 {
+                self.transport[a] =
+                    (self.transport[a] + 0.62 * rim * (self.v[a] - pic[a])).clamp(-17., 17.);
+            }
+        } else {
+            self.detached = false;
+        }
+    }
 }
 
 /// Two 40 Hz substeps share one sparse terrain snapshot. Java fills just the
@@ -64,7 +88,7 @@ impl Jets {
     pub fn spray(&self, out: &mut [f32]) -> usize {
         let mut count = 0;
         for p in &self.particles {
-            if p.group != CREST || p.age < 5 {
+            if !p.spray() {
                 continue;
             }
             if count * 6 + 6 > out.len() {
@@ -97,26 +121,36 @@ impl Jets {
         let n = (0.62 * speed * 0.05 * 216.).round() as usize;
         let before = self.len();
         let n = n.min(LIMIT - before);
-        let phase = self.clock as f32 * 0.41;
+        // Pair the contraction at the lip with coherent shear in the outer
+        // layer. Fluctuations are sampled at release time, not per mesh cell.
+        let phase = self.clock as f32 * DT;
         for i in 0..n {
             let time = 0.05 * (i as f32 + random(&mut self.seed)) / n as f32;
-            let angle = 2.399963 * i as f32 + phase;
+            let t = phase - time;
+            let angle = 2.399963 * i as f32 + phase * 7.7;
             let r = 0.443 * random(&mut self.seed).sqrt();
             let (sin, cos) = angle.sin_cos();
+            let rim = (r / 0.443).powi(4);
+            let eddy = (17.3 * t + 2. * angle).sin() + 0.48 * (29.7 * t - 3. * angle).sin();
+            let profile = 1. + 0.045 * (1. - 2. * (r / 0.443).powi(2)) + 0.057 * rim * eddy;
             let mut p = Particle {
                 group: SPILL,
                 ..Particle::default()
             };
             let mut j = 0;
             for k in 0..3 {
-                p.p[k] = a[k] + time * v[k];
-                p.v[k] = v[k];
+                p.p[k] = a[k] + time * v[k] * profile;
+                p.v[k] = v[k] * profile;
                 if v[k] == 0. {
                     let radial = if j == 0 { sin } else { cos };
                     p.p[k] += radial * r;
-                    p.v[k] = -0.48 * r * radial
-                        + 0.22 * (phase + 2. * j as f32).sin()
-                        + 0.42 * (random(&mut self.seed) - 0.5);
+                    let gust = (13.7 * t + 2.2 * j as f32).sin()
+                        + 0.55 * (22.3 * t - 1.6 * j as f32).sin();
+                    p.v[k] = -0.42 * r * radial
+                        + speed.min(12.)
+                            * (0.023 * gust
+                                + 0.097 * rim * eddy * radial
+                                + (0.035 + 0.21 * rim) * (random(&mut self.seed) - 0.5));
                     j += 1;
                 }
             }
@@ -281,7 +315,7 @@ impl Jets {
         }
         let code = terrain[i] as i32;
         if code <= 0 {
-            return code;
+            return Self::liquid(code, xyz[1]);
         }
         let local = xyz.map(|v| v - v.floor());
         let mut start = code as usize;
@@ -309,7 +343,18 @@ impl Jets {
                 return -1;
             }
         }
-        background
+        Self::liquid(background, xyz[1])
+    }
+
+    fn liquid(code: i32, y: f32) -> i32 {
+        if code >= -2 {
+            return code;
+        }
+        if (y - y.floor()) * 128. < (-2 - code) as f32 {
+            -2
+        } else {
+            0
+        }
     }
 
     // An animated limb can sweep over a marker between snapshots. Project
@@ -379,11 +424,18 @@ impl Jets {
                 }
             }
             if p.transport[1] <= 0.0 && Self::material(&self.cells, p.p, terrain) == -2 {
-                if self.impacts.len() < 32 {
+                if p.immersed == 0. && self.impacts.len() < 32 {
                     self.impacts
                         .push([p.p[0], p.p[1], p.p[2], -p.transport[1], 1.0]);
                 }
-                return None;
+                if p.group != SPILL && p.group != STREAM || p.transport[1] > -2.0 {
+                    return None;
+                }
+                p.foam = 1.;
+                p.immersed -= p.transport[1] * dt / steps as f32;
+                if p.immersed > 0.34 {
+                    return None;
+                }
             }
         }
         let mut below = p.p;
@@ -463,14 +515,10 @@ impl Jets {
         loop {
             self.mesh.begin(scale);
             for p in &self.particles {
-                if p.group == CREST && p.age >= 5 {
+                if p.spray() {
                     continue;
                 }
-                self.mesh.add(
-                    p.p,
-                    (p.foam + (-p.v[1] - 2.0).max(0.0) * 0.043).min(1.0),
-                    p.sheet,
-                );
+                self.mesh.add(p.p, p.transport, p.foam, p.sheet);
                 if self.mesh.overflow {
                     break;
                 }
@@ -529,6 +577,47 @@ mod tests {
             };
         }
         j.tick(&[], 6, terrain, false);
+    }
+
+    #[test]
+    fn horizontal_spill_hits_fractional_level_and_sheds_spray() {
+        let mut j = Jets::default();
+        let mut buf = vec![0.; 64 * 64 * 64];
+        let mut drops = vec![0.; 6 * 1024];
+        let mut hits = 0;
+        let mut separated = 0;
+        for t in 0..85 {
+            if t < 34 {
+                j.volume(
+                    [0; 3],
+                    SPILL,
+                    &[0., 5., 0., 1., 1., 1., 0., 9., 0., 0., 0., 0.],
+                );
+            }
+            let n = j.prepare([0; 3], &[], &mut buf);
+            for v in &mut buf[..n] {
+                *v = match (((*v as i32) >> 6) & 63) - 32 {
+                    ..=-1 => -2.,
+                    0 => -66.,
+                    _ => 0.,
+                };
+            }
+            j.tick(&[], 6, &buf, false);
+            if t == 28 {
+                assert!(!j.mesh.faces.is_empty());
+                assert!(j.particles.iter().any(|p| p.foam > 0.15 && p.p[0] > 5.));
+                assert!(j.spray(&mut drops) < j.len() / 2);
+            }
+            separated = separated.max(j.spray(&mut drops));
+            for hit in &j.impacts {
+                if hit[4] > 0. {
+                    hits += 1;
+                    assert!((0.42..=0.50).contains(&hit[1]), "contact at {}", hit[1]);
+                }
+            }
+        }
+        assert!(separated > 0 && hits > 10);
+        assert_eq!(j.len(), 0);
     }
 
     #[test]

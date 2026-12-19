@@ -100,7 +100,7 @@ public final class NativeWater implements AutoCloseable {
     }
 
     public interface Terrain {
-        /** -1 solid, -2 pool, 0 air, or a positive offset to a count followed by local AABBs.
+        /** -1 solid, -2 pool, -2-n for n/128 water, 0 air, or a positive offset to a count followed by local AABBs.
          * A negative count prefixes that list with background code and oriented player boxes. */
         int sample(int x, int y, int z, FloatBuffer boxes);
     }
@@ -108,7 +108,7 @@ public final class NativeWater implements AutoCloseable {
     public void jets(int x, int y, int z, int amount, boolean fast, Terrain world, WaterJet.World sink, JetMesh mesh) {
         if (terrain == null) {
             terrain = buffer(262144);
-            result = buffer(6 + 32 * 5 + JetMesh.MAX_QUADS * 4 + JetMesh.MAX_VERTICES * 7);
+            result = buffer(6 + 32 * 5 + JetMesh.MAX_QUADS * 4 + JetMesh.MAX_VERTICES * 8);
         }
         int count = sources.position() / 6;
         int n = check(nPrepare(handle, x, y, z, outlets, count, terrain));
@@ -132,6 +132,7 @@ public final class NativeWater implements AutoCloseable {
         }
         for (int i = 0; i < mesh.quads * 4; i++) mesh.indices[i] = (int) data.get();
         data.get(mesh.points, 0, mesh.vertices * 7);
+        data.get(mesh.flow,0,mesh.vertices);
     }
 
     @Override public void close() {

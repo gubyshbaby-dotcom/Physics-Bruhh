@@ -67,6 +67,26 @@ def simulate(depth, vortex):
         assert abs(pos - 10 - expected) < 0.5
     advance(display)
     assert np.allclose(read()[:, :, 0], state[:, :, 0])
+    if not vortex and depth == 1:
+        # Repeated whitewater doses against a dry bank, then turn the jet off.
+        for field in fields:
+            field.write(zero.tobytes())
+        amounts = []
+        params[8:12] = [27.7,16,-1.0,0.37]
+        params[3] = 0
+        for tick in range(34):
+            params[2] = int(tick < 10)
+            uniform.write(params)
+            advance(inject)
+            for _ in range(8):
+                advance(solve)
+            if tick in (0,9,33):
+                bubbles=read()
+                assert np.isfinite(bubbles).all() and abs(bubbles[:,:,:3]).max()<0.001
+                assert not bubbles[:,232:,3].any(), "foam crossed the wall"
+                amounts.append(bubbles[:,:,3].sum())
+        assert 0 < amounts[0] < amounts[1] and 0 < amounts[2] < amounts[1]
+        print("Foam before, during and after sustained impact", *amounts)
     for resource in [terrain, uniform, *fields]:
         resource.release()
 

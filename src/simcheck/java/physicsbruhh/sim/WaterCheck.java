@@ -31,6 +31,7 @@ final class WaterCheck {
         if (!NativeSim.available()) return;
         flood();
         drain();
+        receivingWater();
         storm();
         try (NativeWater rust = new NativeWater()) {
             System.out.println("Rust surface and free streams:");
@@ -51,6 +52,32 @@ final class WaterCheck {
             JetCheck.nativeJets(rust);
             plants(rust);
         }
+    }
+
+    private static void receivingWater() {
+        var grid=new NativeBasin(8);
+        for (int i=0;i<8;i++) grid.cell(i,0,0);
+        // A west/east channel, with a hole in the floor at its far end.
+        // Cell 7 is isolated. The incoming jet points east.
+        grid.cell(1,128,Integer.toUnsignedLong(Float.floatToIntBits(5)));
+        for (int i=0;i<5;i++) grid.link(i,3,i+1);
+        grid.link(5,0,6);
+        grid.step(8);
+        SimCheck.check("impact transfers momentum, the front has finite speed",
+                grid.amount(2)>grid.amount(0) && grid.amount(0)>0 && grid.amount(3)==0,"");
+        boolean bounded=true;
+        for (int t=0;t<150;t++) {
+            grid.step(8);
+            int sum=0;
+            for (int i=0;i<8;i++) {
+                int n=grid.amount(i);
+                bounded &= n>=0 && n<=128;
+                sum+=n;
+            }
+            bounded &= sum==128 && grid.amount(7)==0;
+        }
+        SimCheck.check("fractional water crosses the channel, descends and stays inside the walls",
+                bounded && grid.amount(6)>64,"in pit "+grid.amount(6)+"/128");
     }
 
     private static void drain() {
@@ -235,6 +262,26 @@ final class WaterCheck {
         s.write(pixels);
         SimCheck.check("quiet water sleeps", !s.moving() && energy(s, -1, -1) == 0, "");
 
+        pools(s,-16,-16,5);
+        int single=0, peak=0, wake=0, wall=0;
+        for(int t=0;t<45;t++) {
+            if(t<12) s.aerate(0.7,0.5,1.0f,0.37f);
+            s.tick();
+            s.write(pixels);
+            int total=0;
+            for(int i=0;i<N*N;i++) {
+                int air=pixels.get(4*i+2)&255;
+                total+=air;
+                if(i%N>=18*CELLS) wall+=air;
+            }
+            if(t==0) single=total;
+            if(t==11) peak=total;
+            if(t==44) wake=total;
+        }
+        SimCheck.check("bubble dose accumulates and dissipates without creating waves or crossing a bank",
+                peak>single && single>0 && wake>0 && wake<peak && wall==0 && energy(s,0,0)==0,
+                single+" -> "+peak+" -> "+wake+" behind wall "+wall);
+        s.clear();
         s.begin(-16, 5, -16);
         for (int j = -4; j < 4; j++) for (int i = -10; i < 10; i++) {
             if (i != 3) s.put(i, 3.9f, j, 1, 0);

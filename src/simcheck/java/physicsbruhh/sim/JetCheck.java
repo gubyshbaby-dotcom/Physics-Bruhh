@@ -53,6 +53,17 @@ final class JetCheck implements WaterJet.World {
         SimCheck.check("native stream travels under gravity at the world border",
                 world.hits > 600 && world.distance > 4.5 && world.distance < 7 && closed(mesh),
                 world.hits + " splashes, reach " + world.distance);
+        int downstream=0,falling=0,air=0;
+        boolean valid=true;
+        for(int i=0;i<mesh.vertices;i++) {
+            int packed=(int)mesh.flow[i];
+            if(((packed>>6)&63)>34) downstream++;
+            if(((packed>>12)&63)<28) falling++;
+            if((packed&63)>2) air++;
+            valid &= packed>=0 && packed<1<<24 && Math.abs((packed&63)/63f-mesh.points[i*7+3])<=0.008f;
+        }
+        SimCheck.check("stream surface carries finite air fraction and projected velocity along the arc",
+                valid && air>0 && downstream>0 && falling>0,air+" aerated vertices");
         for (int tick = 0; tick < 60; tick++) rust.jets(X, 3, Z, 6, true, basin, world, mesh);
         SimCheck.check("native jet drains", rust.particles() == 0 && mesh.quads == 0, "");
         world.distance = world.hits = 0;

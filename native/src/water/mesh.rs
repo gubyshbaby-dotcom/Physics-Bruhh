@@ -10,6 +10,7 @@ struct Voxel {
     key: i32,
     density: f32,
     air: f32,
+    momentum: [f32; 3],
     vertex: Option<u32>,
 }
 
@@ -18,6 +19,9 @@ pub struct Mesh {
     touched: Vec<usize>,
     wet: Vec<i32>,
     pub points: Vec<[f32; 7]>,
+    // 6 bits per velocity component, 6 for entrained air. The GPU gets
+    // this in the existing fourth vertex channel, exact in a single float.
+    pub flow: Vec<f32>,
     pub faces: Vec<[u32; 4]>,
     scale: f32,
     pub overflow: bool,
@@ -30,6 +34,7 @@ impl Default for Mesh {
             touched: Vec::new(),
             wet: Vec::new(),
             points: Vec::new(),
+            flow: Vec::new(),
             faces: Vec::new(),
             scale: 6.0,
             overflow: false,
@@ -44,6 +49,7 @@ impl Mesh {
         self.wet.clear();
         self.points.clear();
         self.faces.clear();
+        self.flow.clear();
         self.scale = scale;
         self.overflow = false;
     }
@@ -62,7 +68,7 @@ impl Mesh {
         }
         i
     }
-    pub fn add(&mut self, xyz: [f32; 3], air: f32, sheet: bool) {
+    pub fn add(&mut self, xyz: [f32; 3], velocity: [f32; 3], air: f32, sheet: bool) {
         let [a, b, c] = xyz.map(|v| v * self.scale + 128.0);
         if [a, b, c].iter().any(|v| !(6.0..=249.0).contains(v)) || self.touched.len() > 64000 {
             self.overflow = true;
@@ -94,6 +100,9 @@ impl Mesh {
                     }
                     s.density += w;
                     s.air += w * air;
+                    for a in 0..3 {
+                        s.momentum[a] += w * velocity[a];
+                    }
                 }
             }
         }
@@ -128,6 +137,7 @@ impl Mesh {
             return i;
         }
         let (mut sum, mut air) = (0.0, 0.0);
+        let mut momentum = [0.0; 3];
         let mut values = [0.0; 8];
         for (i, d) in values.iter_mut().enumerate() {
             let j = i as i32;
@@ -135,6 +145,9 @@ impl Mesh {
             *d = v.density;
             sum += *d;
             air += v.air;
+            for a in 0..3 {
+                momentum[a] += v.momentum[a];
+            }
         }
         let mut normal = [0.0f32; 3];
         let mut p = [0.0f32; 3];
@@ -173,6 +186,12 @@ impl Mesh {
         }
         let id = self.points.len() as u32;
         self.points.push([p[0], p[1], p[2], air / sum, nx, ny, nz]);
+        let mut packed = (63. * air / sum).round().clamp(0., 63.) as u32;
+        for (i, u) in momentum.iter().enumerate() {
+            let code = (32. + 1.8 * u / sum).round().clamp(0., 63.) as u32;
+            packed |= code << (6 * (i + 1));
+        }
+        self.flow.push(packed as f32);
         self.field[slot].vertex = Some(id);
         id
     }

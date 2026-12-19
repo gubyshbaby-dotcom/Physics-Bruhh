@@ -1,5 +1,6 @@
 //! Water uses the same native library as goo and gas. No callbacks into the
 //! game while the solvers run. The Java owner confines a handle to one thread.
+mod basin;
 mod drain;
 mod flip;
 mod flood;
@@ -153,7 +154,7 @@ pub extern "system" fn Java_physicsbruhh_sim_NativeWater_nJets(
         j.tick(s, amount as usize, floats(&env, &cells)?, fast != 0);
         let out = floats(&env, &output)?;
         let mesh = &j.mesh;
-        let size = 6 + j.impacts.len() * 5 + mesh.faces.len() * 4 + mesh.points.len() * 7;
+        let size = 6 + j.impacts.len() * 5 + mesh.faces.len() * 4 + mesh.points.len() * 8;
         if out.len() < size {
             return None;
         }
@@ -178,6 +179,7 @@ pub extern "system" fn Java_physicsbruhh_sim_NativeWater_nJets(
             out[i..i + 7].copy_from_slice(p);
             i += 7;
         }
+        out[i..size].copy_from_slice(&mesh.flow);
         Some(j.len() as jint)
     })
 }

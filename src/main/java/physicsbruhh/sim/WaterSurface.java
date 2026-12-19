@@ -19,7 +19,6 @@ public final class WaterSurface {
     private final float[] next = new float[rest.length];
     private final float[] driftX = new float[rest.length], driftZ = new float[rest.length];
     private final float[] transported = new float[COUNT];
-    private boolean currents;
     private final byte[] links = new byte[COUNT];
     private final float[] h = new float[COUNT], old = new float[COUNT], velocity = new float[COUNT], foam = new float[COUNT];
     private int x0, z0, eyeY, ticksLeft, columns;
@@ -118,7 +117,6 @@ public final class WaterSurface {
             if (columns == 0) sleep();
             return;
         }
-        currents = false;
         for (int p = 0; p < next.length; p++) {
             float y = next[p];
             int i = p % BLOCKS, j = p / BLOCKS;
@@ -136,7 +134,6 @@ public final class WaterSurface {
                 float scale = Math.max(1, (Math.abs(dx) + Math.abs(dz)) / 0.85f);
                 driftX[p] = dx / scale;
                 driftZ[p] = dz / scale;
-                currents |= dx != 0 || dz != 0;
             }
             for (int v = 0; v < CELLS; v++) for (int u = 0; u < CELLS; u++) {
                 int a = (j * CELLS + v) * N + i * CELLS + u;
@@ -153,8 +150,18 @@ public final class WaterSurface {
         return i < 0 || j < 0 || i >= BLOCKS || j >= BLOCKS ? DRY : rest[j * BLOCKS + i];
     }
 
+    /** A jet entrains bubbles without displacing another volume of water.
+     * The compact impulse protocol uses a negative radius for air only. */
+    public void aerate(double x,double z,float radius,float dose) {
+        if (radius>0 && dose>0) inject(x,z,-Math.min(1f,radius),Math.min(1f,dose));
+    }
+
     /** A depression and a raised rim. The radial kernel integrates to zero on an open sheet. */
     public void push(double x, double z, float radius, float speed) {
+        if (radius>0) inject(x,z,radius,speed);
+    }
+
+    private void inject(double x,double z,float radius,float speed) {
         float surface = level(x, z);
         if (surface == DRY || speed == 0) return;
         if (driver != null) {
@@ -168,13 +175,17 @@ public final class WaterSurface {
             return;
         }
         float cx = (float) (x - x0) * CELLS - 0.5f, cz = (float) (z - z0) * CELLS - 0.5f;
-        float r = Math.clamp(radius * CELLS, 1.5f, 10f);
+        float r = Math.clamp(Math.abs(radius) * CELLS, 1.5f, 10f);
         for (int j = Math.max(0, (int) (cz - r)); j <= Math.min(N - 1, cz + r); j++) {
             for (int i = Math.max(0, (int) (cx - r)); i <= Math.min(N - 1, cx + r); i++) {
                 float dx = i - cx, dz = j - cz, q = (dx * dx + dz * dz) / (r * r);
                 if (q >= 1 || Math.abs(rest[j / CELLS * BLOCKS + i / CELLS] - surface) >= 0.55f) continue;
                 int a = j * N + i;
                 float k = (1 - q) * (1 - q);
+                if (radius<0) {
+                    foam[a]+=(1-foam[a])*speed*k;
+                    continue;
+                }
                 velocity[a] = Math.clamp(velocity[a] + speed * k * (1 - 4 * q), -5f, 5f);
                 foam[a] = Math.max(foam[a], Math.min(1, k * Math.max(0, Math.abs(speed) - 0.35f) * 0.55f));
             }
@@ -188,9 +199,9 @@ public final class WaterSurface {
         if (--ticksLeft == 0) { sleep(); return; }
         if (driver != null) return;
         if (rust != null) { rust.tick(); return; }
-        if (currents) advectFoam();
         System.arraycopy(h, 0, old, 0, COUNT);
         for (int step = 0; step < 2; step++) {
+            advectFoam();
             for (int a = 0; a < COUNT; a++) {
                 int m = links[a];
                 if (m == 0) continue;
@@ -200,7 +211,7 @@ public final class WaterSurface {
                 // A weak restoring term removes residual volume from impulses clipped by a bank.
                 velocity[a] = 0.962f * (velocity[a] + ACCEL * lap - DT * 4 * centre);
                 float breaking = Math.max(0, -lap * 5 + Math.abs(velocity[a]) * 0.22f - 0.4f);
-                foam[a] = Math.min(1, foam[a] * 0.972f + breaking * 0.25f);
+                foam[a] = Math.min(1, foam[a] * 0.984f + breaking * 0.24f);
             }
             for (int a = 0; a < COUNT; a++) h[a] = Math.clamp(h[a] + DT * velocity[a], -0.22f, 0.22f);
         }
@@ -214,7 +225,9 @@ public final class WaterSurface {
             float dx = driftX[p], dz = driftZ[p], f = foam[a];
             float x = (m & (dx > 0 ? 1 : 2)) == 0 ? f : foam[a + (dx > 0 ? -1 : 1)];
             float z = (m & (dz > 0 ? 4 : 8)) == 0 ? f : foam[a + (dz > 0 ? -N : N)];
-            transported[a] = f + Math.abs(dx) * (x - f) + Math.abs(dz) * (z - f);
+            float lap = ((m&1)!=0 ? foam[a-1]-f : 0) + ((m&2)!=0 ? foam[a+1]-f : 0)
+                    + ((m&4)!=0 ? foam[a-N]-f : 0) + ((m&8)!=0 ? foam[a+N]-f : 0);
+            transported[a] = f + 0.088f*lap + 0.5f*(Math.abs(dx)*(x-f)+Math.abs(dz)*(z-f));
         }
         System.arraycopy(transported, 0, foam, 0, COUNT);
     }

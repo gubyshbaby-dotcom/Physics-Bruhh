@@ -229,7 +229,7 @@ void main() {
     float crestLight = 0.0;
     float shoreEnergy = 0.0;
     float footprint=max(length(dFdx(fromCamera)),length(dFdy(fromCamera)));
-    float motion = length(current.xy);
+    float motion = min(1.0,length(current.xy));
     bool drop = current.z < -0.5;
     bool side = current.z > 1.5;
     float fine = 1.0 - smoothstep(8.0, 38.0, dist);
@@ -239,13 +239,29 @@ void main() {
         normal = transpose(mat3(WaterView)) * vec3(disc, sqrt(1.0 - r2));
         foam = 0.23 + 0.4 * r2;
     } else if (current.z > 5.5) {
-        float trail = rel.y + float(EyeBlock.y) + time * 5.2;
-        vec2 q = vec2(p.x + p.y, p.x - p.y + trail * 0.38);
-        vec3 n = ripple(q * vec2(7.0, 3.0), 1024.0);
-        vec3 mist = ripple(21.0 * q + 0.67 * n.yz, 1024.0);
-        normal = normalize(normal + vec3(n.y, mist.y, n.z) * (0.145 + 0.16 * habitat.w));
-        foam = smoothstep(0.19,1.08,0.93*habitat.w+0.32*n.x+0.14*mist.x-0.13);
-        if (foam>0.04) foam*=0.59+0.16*films(q*18.0+0.38*n.yz,footprint*18.0)+0.18*mist.x;
+        // A short two-phase backtrace follows the actual FLIP velocities
+        // on a curved jet. Cross-fade at resets to limit texture stretching.
+        vec3 flow=vec3(current.x,disc.y,current.y);
+        float y=rel.y+float(EyeBlock.y);
+        vec2 plane=vec2(p.x+p.y+0.36*y, y+p.y-p.x);
+        vec2 adv=vec2(flow.x+flow.z+0.36*flow.y, flow.y+flow.z-flow.x);
+        float phase=fract(time*3.0);
+        vec2 a=plane-adv*((phase-0.5)/3.0);
+        vec2 b=plane-adv*((fract(phase+0.5)-0.5)/3.0);
+        float mixFlow=abs(2.0*phase-1.0);
+        vec3 n=mix(ripple(a*3.0,3072.0),ripple(b*3.0,3072.0),mixFlow);
+        vec3 mist=mix(ripple(13.0*a+0.49*n.yz,13312.0),ripple(13.0*b+0.49*n.yz,13312.0),mixFlow);
+        float energy=smoothstep(0.7,9.0,length(flow));
+        float resolved=1.0-smoothstep(0.025,0.095,footprint);
+        vec3 fold=vec3(n.y-n.z,0.36*n.y+n.z,n.y+n.z);
+        normal=normalize(normal+fold*(0.028+0.071*energy)+
+                 vec3(mist.z,mist.y,mist.y-mist.z)*resolved*(0.026+0.055*energy));
+        // Along a fast free surface small air pockets stretch into
+        // filaments. Sample both ends of a short streamline segment.
+        float trail=ripple((plane-0.045*adv)*3.0,3072.0).x;
+        float bubbles=habitat.w*(0.18+1.55*n.x+0.96*trail+0.7*mist.x);
+        float film=films(plane*23.0+0.6*n.yz+0.44*mist.yz,footprint*23.0);
+        foam=smoothstep(0.065,0.47,bubbles)*(0.29+0.36*film+0.34*mist.x);
     } else if (side && habitat.w <= 0.0) {
         // A wall of a resting pool is a stationary optical interface. Only
         // close to the moving contact line do we see capillary distortion.
@@ -306,7 +322,9 @@ void main() {
             float crest = smoothstep(0.14+0.20*Weather.x,0.27+0.55*Weather.x,wind.x)*sea*sky;
             shoreEnergy = fine*sky*max(sea*(0.39+0.45*cap.x+0.30*crest),min(1.0,motion+foam));
             float aeration = motion*(0.10+0.60*steepness)+0.28*sqrt(habitat.w);
-            float froth = min(1.0,0.93*foam+fine*(0.82*crest+aeration));
+            // Film coverage increases quickly in an aerated wake. A weak
+            // residual cloud breaks into islands before it vanishes.
+            float froth = min(1.0,1.16*pow(max(foam,0.0),0.65)+fine*(0.82*crest+aeration));
             // On a steep face use world height as the third noise coordinate.
             // Avoid the binary grid mask, integer column levels and slope-
             // dependent UV shifts, all of which leave parallel white lines.
@@ -379,15 +397,37 @@ void main() {
     vec3 point = mat3(WaterView) * fromCamera;
     float gap = max(0.0, sceneZ(inv, uv) + point.z);
     float lengthInWater = min(30.0, gap * dist / max(-point.z, 0.05));
-    if (current.z > 5.5) lengthInWater = min(lengthInWater, 0.58);
-    else if (side && habitat.w > 0.0) lengthInWater = min(lengthInWater, 1.35);
+    if (current.z<=5.5 && side && habitat.w>0.0) lengthInWater=min(lengthInWater,1.35);
     if (Mist.w > 0.5) lengthInWater = 0.12;
     if (drop) lengthInWater = 0.075;
-    // Snell's law. Keep the unbent sample if the displaced lookup crosses an object in front.
     vec3 ray = refract(-V, normal, Mist.w > 0.5 ? 1.333 : 0.7502);
-    vec2 shifted = projectUV(point + mat3(WaterView) * ray * min(lengthInWater, drop ? 0.038 : 1.2));
-    vec2 offset = shifted - uv;
-    shifted = uv + offset * min(1.0, 0.035 / max(1e-5, length(offset)));
+    vec3 travel=ray*min(lengthInWater,drop ? 0.038 : 1.2);
+    float maxOffset=0.035;
+    if (current.z>5.5 && Mist.w<0.5) {
+        // Approximate the second water/air interface by the local
+        // cross-section normal to the FLIP flow. The far wall is in air.
+        vec3 flow=vec3(current.x,disc.y,current.y);
+        float speed=length(flow);
+        vec3 axis=flow/max(0.001,speed);
+        vec3 section=normal-axis*dot(normal,axis);
+        vec3 across=ray-axis*dot(ray,axis);
+        float radius=mix(0.43,0.29,smoothstep(3.0,15.0,speed));
+        vec3 entry=section*(radius/max(length(section),0.001));
+        float chord=clamp(-2.0*dot(entry,across)/max(dot(across,across),0.001),0.02,1.3);
+        vec3 exitPoint=entry+chord*across;
+        vec3 outside=refract(ray,-exitPoint/max(length(exitPoint),0.001),1.333);
+        float weight=smoothstep(2.0,6.0,speed)*smoothstep(0.18,0.75,length(section))
+                    *smoothstep(0.0,0.9,dot(outside,outside));
+        vec3 airRay=ray*min(lengthInWater,chord)+outside*clamp(lengthInWater-chord,0.0,3.8);
+        float thickness=min(lengthInWater,mix(radius*(0.4+1.6*nv),chord,weight));
+        travel=mix(ray*thickness,airRay,weight);
+        lengthInWater=thickness;
+        maxOffset=0.10;
+    }
+    // Reject displaced lookups on foreground geometry.
+    vec2 shifted=projectUV(point+mat3(WaterView)*travel);
+    vec2 offset=shifted-uv;
+    shifted=uv+offset*min(1.0,maxOffset/max(1e-5,length(offset)));
     vec3 receiver = scenePoint(inv, shifted);
     float behind = point.z - receiver.z;
     float valid = border(shifted) * smoothstep(0.01, 0.15, behind);
@@ -442,13 +482,25 @@ void main() {
     body += source * vec3(0.053,0.31,0.26) * sun * crestLight
           * (0.12+0.88*pow(back,4.0)) * (1.0-0.7*sediment);
     if (current.z > 5.5) {
-        // The background copy predates water. At grazing angles a jet reflects the sky
-        // and entrained air scatters light, even when looking down toward the bed.
-        body = mix(body, scatter * vec3(1.0, 1.65, 1.95), 0.36);
-        fresnel = max(fresnel, sky * (0.087 + 0.12 * habitat.w));
+        // Multiple scattering in submerged bubbles desaturates the
+        // turbulent rim. Keep the unbroken core optically clear.
+        float opticalDepth=habitat.w*(0.60+0.74*nv)+foam*0.35;
+        vec3 ambient=light*light;
+        body=mix(body,ambient*vec3(0.46,0.66,0.77),1.0-exp(-opticalDepth));
+        // Diffuse room light reflected at grazing angles. Two interfaces
+        // brighten the rim of a free jet even with no visible sky.
+        reflection+=ambient*vec3(0.24,0.34,0.41)*(1.0-sky)*smoothstep(0.24,0.94,1.0-nv);
+        fresnel=1.0-(1.0-fresnel)*(1.0-fresnel);
+        spec+=light*light*vec3(0.72,0.86,1.0)*pow(max(0.0,mirror.y),14.0)*0.66;
+        alpha=max(alpha,foam);
+
     }
     vec3 colour = mix(body, reflection, fresnel) + spec;
-    vec3 frothLight = vec3(0.53,0.65,0.73)+source*sun*(0.15+0.27*max(0.0,dot(L,normal)));
-    colour = mix(colour,light*light*frothLight,foam);
+    vec3 frothLight = vec3(0.76,0.92,1.08)*(0.88+0.12*max(0.0,normal.y))
+                       +source*sun*(0.095+0.17*max(0.0,dot(L,normal)));
+    // Bubbles also receive indirect light from the water below.
+    vec3 fill=vec3(0.62,0.86,1.0)*max(light.g,light.r);
+    vec3 diffuse=mix(light,fill,0.28);
+    colour = mix(colour,diffuse*diffuse*frothLight*1.22,foam);
     fragColor = vec4(mix(sqrt(max(colour, vec3(0))), Mist.rgb, fog), alpha);
 }

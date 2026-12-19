@@ -106,8 +106,13 @@ void main() {
         facing = n.xyz;
         current = vec4(0, 0, 6, float(packedLight & 15) / 15.0);
         waterTint = vec4(0.23, 0.46, 0.74, float((packedLight >> 4) & 15) / 15.0);
-        habitat = vec4(biome(packedLight << 4), pt.w);
-        disc = vec2(0);
+        // Decode before interpolation so crossing a quantization boundary
+        // cannot corrupt the air fraction or the other two components.
+        int bits = int(pt.w);
+        vec3 velocity = (vec3(ivec3(bits >> 6, bits >> 12, bits >> 18) & 63) - 32.0) / 1.8;
+        current.xy = velocity.xz;
+        habitat = vec4(biome(packedLight << 4), float(bits & 63) / 63.0);
+        disc = vec2(0.0,velocity.y);
         gl_Position = ProjMat * WaterView * vec4(fromCamera, 1.0);
         return;
     }
@@ -134,7 +139,7 @@ void main() {
         ivec4 encoded = ivec4(h);
         bool surge = info.z >= 512.0;
         vec4 offsets = vec4(encoded & 4095);
-        h = float(bits >> 11) + (surge ? (offsets - 2048.0) / 192.0 : offsets / 2048.0);
+        h = float(bits >> 11) + (surge ? (offsets - 2048.0) / 192.0 : offsets / 1024.0 - 1.0);
         habitat.xyz = mix(mix(biome(encoded.x), biome(encoded.y), v), mix(biome(encoded.w), biome(encoded.z), v), u);
         habitat.w = float(flow >> 16);
         if (kind >= 6) {

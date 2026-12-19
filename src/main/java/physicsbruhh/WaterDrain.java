@@ -2,9 +2,7 @@ package physicsbruhh;
 
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.IdentityHashMap;
-import java.util.PriorityQueue;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.network.RegistryFriendlyByteBuf;
@@ -27,13 +25,11 @@ import net.neoforged.neoforge.network.PacketDistributor;
 import physicsbruhh.sim.NativeDrain;
 import physicsbruhh.sim.NativeSim;
 
-/** Whole-source volume ledger, including water between the lip and the floor.
+/** Conservative volume ledger, including water between the lip and the floor.
  * Rust owns the connected column graph. Only the server thread edits blocks. */
 public final class WaterDrain implements AutoCloseable {
     private static final int MAX_OUTLETS=4;
     private static final IdentityHashMap<ServerLevel,Session> sessions=new IdentityHashMap<>();
-    private static final Direction[] LATERAL={Direction.WEST,Direction.NORTH,Direction.EAST,Direction.SOUTH};
-
     /** The velocity at the aperture drives the client FLIP fluid. Zero stops emission. */
     public record Stream(BlockPos intake,BlockPos mouth,BlockPos impact,float speed,int head)
             implements CustomPacketPayload {
@@ -49,7 +45,11 @@ public final class WaterDrain implements AutoCloseable {
         final ServerLevel level;
         final DrainStore store;
         final DrainChunks chunks;
-        final LongOpenHashSet reserved=new LongOpenHashSet();
+        private BasinFlow basin;
+        BasinFlow basin() {
+            if (basin==null) basin=new BasinFlow(level);
+            return basin;
+        }
         final ArrayList<WaterDrain> jobs=new ArrayList<>();
         Session(ServerLevel level) {
             this.level=level;
@@ -69,10 +69,6 @@ public final class WaterDrain implements AutoCloseable {
     private int age,lastLaunch;
     private BlockPos writing,impact;
     private boolean emitting,finished;
-    private record Site(BlockPos pos,int distance,int drySteps) {}
-    private final PriorityQueue<Site> basin=new PriorityQueue<>(Comparator
-            .comparingInt((Site s)->s.pos.getY()).thenComparingInt(Site::distance));
-    private final LongOpenHashSet visited=new LongOpenHashSet();
     private final LongOpenHashSet missing=new LongOpenHashSet();
 
     private WaterDrain(Session session, DrainStore.Outlet outlet) {
@@ -82,7 +78,6 @@ public final class WaterDrain implements AutoCloseable {
         intake=outlet.intake();
         mouth=outlet.mouth();
         grid=new NativeDrain(intake.getX(),intake.getZ());
-        for (var p:saved.flight()) session.reserved.add(p.to().asLong());
     }
 
     private static boolean enabled(ServerLevel level) {
@@ -111,7 +106,6 @@ public final class WaterDrain implements AutoCloseable {
         s.chunks.loaded(key);
         for (var job:s.jobs) if (job.missing.remove(key)) {
             job.dirty.add(key);
-            job.resetBasin();
         }
     }
 
@@ -131,9 +125,6 @@ public final class WaterDrain implements AutoCloseable {
                 if (source(old)==source(next)) continue;
                 int x=p.getX()>>4,z=p.getZ()>>4;
                 if (job.grid.cached(x,z)) job.dirty.add(ChunkPos.pack(x,z));
-            } else if (job.visited.contains(p.asLong()) && (openCell(old)!=openCell(next)
-                    || source(old)!=source(next) && !s.reserved.contains(p.asLong()))) {
-                job.resetBasin();
             }
         }
     }
@@ -142,10 +133,12 @@ public final class WaterDrain implements AutoCloseable {
     public static boolean open(ServerLevel level,BlockPos pos,Direction direction) {
         if (!enabled(level) || WaterForces.running(level)) return false;
         BlockPos from=pos.relative(direction.getOpposite());
-        if (!source(level.getBlockState(from))) return false;
+        var origin=level.getBlockState(from);
+        if (origin.getBlock() instanceof BasinWater) return true;
+        if (!source(origin)) return false;
         var s=sessions.computeIfAbsent(level,Session::new);
         for (var j:s.jobs) {
-            if (j.mouth.equals(pos) || j.visited.contains(from.asLong())) return true;
+            if (j.mouth.equals(pos)) return true;
         }
         if (direction!=Direction.DOWN) {
             var bed=level.getBlockState(pos.below());
@@ -155,7 +148,10 @@ public final class WaterDrain implements AutoCloseable {
                 // flat floor but allow a pressure jet over its outer edge.
                 BlockPos edge=pos.relative(direction);
                 if (!level.hasChunkAt(edge) || !level.getBlockState(edge).isAir()
-                        || !openCell(level.getBlockState(edge.below()))) return true;
+                        || !openCell(level.getBlockState(edge.below()))) {
+                    spreadSinglePour(s,from);
+                    return true;
+                }
             }
         }
         if (s.jobs.size()>=MAX_OUTLETS) return true;
@@ -169,9 +165,29 @@ public final class WaterDrain implements AutoCloseable {
         return true;
     }
 
+    /** A single bucket on a level floor can spread without a lower outlet.
+     * Connected source columns and active intakes belong to the reservoir. */
+    private static void spreadSinglePour(Session s,BlockPos from) {
+        for (var job:s.jobs) if (job.intake.equals(from)) return;
+        var level=s.level;
+        if (openCell(level.getBlockState(from.below()))) return;
+        for (Direction side:Direction.values()) {
+            var next=from.relative(side);
+            if (!level.hasChunkAt(next) || source(level.getBlockState(next))) return;
+            if (side.getAxis().isHorizontal() && level.getBlockState(next).isAir()
+                    && openCell(level.getBlockState(next.below()))) return;
+        }
+        level.setBlockAndUpdate(from,BasinWater.state(BasinWater.FULL));
+    }
+
+    static void wake(ServerLevel level,BlockPos p) {
+        if (NativeSim.available()) sessions.computeIfAbsent(level,Session::new).basin().wake(p);
+    }
+
     @SubscribeEvent public static void tick(ServerTickEvent.Post event) {
         for (ServerLevel level:event.getServer().getAllLevels()) {
             var s=sessions.computeIfAbsent(level,Session::new);
+            if (s.basin!=null) s.basin.step();
             if (s.jobs.isEmpty()) continue;
             s.chunks.tick();
             boolean on=enabled(level);
@@ -239,51 +255,6 @@ public final class WaterDrain implements AutoCloseable {
         return openCell(b) && !source(b);
     }
 
-    private void resetBasin() {
-        basin.clear(); visited.clear();
-    }
-
-    private void offer(BlockPos p,int distance,int drySteps) {
-        if (p.getY()>=intake.getY() || !level.isInWorldBounds(p) || !level.getWorldBorder().isWithinBounds(p)
-                || !visited.add(p.asLong())) return;
-        basin.add(new Site(p,distance,drySteps));
-    }
-
-    private void expand(Site site,boolean wet) {
-        int travel=wet ? 1 : site.drySteps+1;
-        for (Direction d:LATERAL) offer(site.pos.relative(d),site.distance+1,travel);
-        offer(site.pos.above(),site.distance+1,travel);
-        offer(site.pos.below(),site.distance+1,travel);
-    }
-
-    /** A face can advance only from a wet neighbour. Follow a drop before
-     * spreading over its rim. Search work is bounded per tick, never by area. */
-    private Site destination() {
-        for (int n=0;n<64 && !basin.isEmpty();n++) {
-            Site site=basin.peek();
-            var p=site.pos;
-            if (!available(p)) {
-                var key=ChunkPos.containing(p);
-                if (!session.chunks.missing(key)) return null;
-                missing.add(key.pack());
-                basin.remove();
-                continue;
-            }
-            basin.remove();
-            var state=level.getBlockState(p);
-            if (!openCell(state)) continue;
-            if (source(state) || session.reserved.contains(p.asLong())) { expand(site,source(state)); continue; }
-            var below=p.below();
-            if (level.isInWorldBounds(below) && vacant(below) && !session.reserved.contains(below.asLong())) {
-                offer(below,site.distance+1,site.drySteps+1);
-                basin.add(site);
-                continue;
-            }
-            return site;
-        }
-        return null;
-    }
-
     private record Trajectory(BlockPos end,int ticks) {}
 
     /** Ballistic flight to the first floor or liquid. A wall redirects a
@@ -300,7 +271,8 @@ public final class WaterDrain implements AutoCloseable {
             if (vx!=0 || vz!=0) {
                 probe.set(x+vx*dt,y,z+vz*dt);
                 if (!available(probe)) return null;
-                if (!openCell(level.getBlockState(probe))) { vx=vz=0; }
+                var side=level.getBlockState(probe);
+                if (!openCell(side) && BasinWater.amount(side)==0) { vx=vz=0; }
                 x+=vx*dt; z+=vz*dt;
             }
             y+=vy*dt-4.905*dt*dt;
@@ -309,9 +281,10 @@ public final class WaterDrain implements AutoCloseable {
             if (!level.isInWorldBounds(probe)) break;
             if (!available(probe)) return null;
             var state=level.getBlockState(probe);
-            if (!openCell(state)) break;
+            int amount=BasinWater.amount(state);
+            if (amount==0 && !openCell(state)) break;
             if (!last.equals(probe)) last=probe.immutable();
-            if (source(state)) break;
+            if (source(state) || amount>0 && (y-probe.getY())*BasinWater.FULL<=amount) break;
         }
         return new Trajectory(last,(int)Math.ceil(t*20));
     }
@@ -324,26 +297,62 @@ public final class WaterDrain implements AutoCloseable {
                 new Stream(intake,mouth,impact==null ? mouth : impact,speed,grid.inletHeight()));
     }
 
+    /** A parcel carries a cubic metre, but only Q dt reaches the bed in
+     * one tick. Deposit into the actual impact column. All lateral travel
+     * happens through wet faces in BasinFlow after landing. */
     private void land() {
         var flights=saved.flight();
-        for (int i=0;i<flights.size();) {
-            var drop=flights.get(i);
-            if (level.getGameTime()<drop.due() || !available(drop.to())) {i++; continue;}
+        if (flights.isEmpty()) return;
+        float speed=flights.getFirst().speed();
+        // Keep the unused fraction of this tick when crossing a vertical
+        // cell boundary or starting the next parcel. Round up by at most
+        // one quantum to keep up with the discharge at the mouth.
+        int budget=speed==0 ? BasinWater.FULL :
+                (int)Math.ceil(BasinWater.FULL*0.05*0.62*speed);
+        while (budget>0 && !flights.isEmpty()) {
+            var drop=flights.getFirst();
+            if (level.getGameTime()<drop.due() || !available(drop.to())) return;
             BlockPos dest=drop.to();
-            if (session.reserved.contains(dest.below().asLong())) {i++; continue;}
-            if (!vacant(dest)) {
-                // A new obstruction cannot consume a parcel or duplicate it.
-                if (!available(drop.from())) {i++;continue;}
+            int cap=intake.getY();
+            while (dest.getY()<cap && full(dest)) dest=dest.above();
+            // Return obstructed parcels to the reservoir. Do not lose or
+            // duplicate fractional water if the player plugs a landing site.
+            boolean refund=!accepts(dest) || dest.getY()>=cap;
+            if (refund) {
+                if (!available(drop.from())) return;
                 dest=drop.from();
-                while (dest.getY()<level.getMaxY() && source(level.getBlockState(dest))) dest=dest.above();
-                if (!vacant(dest)) {i++; continue;}
-                dirty.add(ChunkPos.containing(dest).pack());
+                while (dest.getY()<level.getMaxY() && full(dest)) dest=dest.above();
+                if (!accepts(dest)) return;
             }
-            if (!write(dest,Blocks.WATER.defaultBlockState())) {i++; continue;}
-            session.reserved.remove(drop.to().asLong());
-            flights.remove(i);
+            int old=BasinWater.amount(level.getBlockState(dest));
+            int add=Math.min(drop.remaining(),Math.min(refund ? BasinWater.FULL : budget,BasinWater.FULL-old));
+            if (add<=0) return;
+            BlockState state=refund && old+add==BasinWater.FULL ? Blocks.WATER.defaultBlockState()
+                    : BasinWater.state(old+add);
+            if (!write(dest,state)) return;
+            if (refund) dirty.add(ChunkPos.containing(dest).pack());
+            else {
+                float vertical=mouth.getY()<intake.getY() ? drop.speed() : 0;
+                double fall=Math.max(0,mouth.getY()+0.5-dest.getY()-(double)old/BasinWater.FULL);
+                float normal=(float)Math.sqrt(vertical*vertical+19.62*fall);
+                session.basin().deposit(dest,mouth.getX()-intake.getX(),mouth.getZ()-intake.getZ(),
+                        drop.speed(),normal,add,old+add);
+            }
+            if (add==drop.remaining()) flights.removeFirst();
+            else flights.set(0,new DrainStore.Parcel(drop.from(),drop.to(),drop.due(),drop.remaining()-add,drop.speed()));
             session.store.setDirty();
+            budget-=add;
         }
+    }
+
+    private boolean accepts(BlockPos p) {
+        var state=level.getBlockState(p);
+        return state.isAir() || BasinWater.amount(state)>0;
+    }
+
+    private boolean full(BlockPos p) {
+        var state=level.getBlockState(p);
+        return source(state) || BasinWater.amount(state)==BasinWater.FULL;
     }
 
     private boolean stop() {
@@ -386,10 +395,9 @@ public final class WaterDrain implements AutoCloseable {
         if (jet==null) return true;
         if (jet.end.getY()>=intake.getY()) return stop();
         impact=jet.end;
-        offer(impact,0,0);
-        Site site=destination();
-        if (site==null) {
-            if (basin.isEmpty() && saved.flight().isEmpty()) return stop();
+        // Back pressure. Do not keep issuing parcels while the impact
+        // column cannot accept water or a chunk is waiting to load.
+        if (saved.flight().size()>jet.ticks+2 || full(impact) && impact.getY()+1>=intake.getY()) {
             notifyFlow(0);
             return true;
         }
@@ -399,17 +407,11 @@ public final class WaterDrain implements AutoCloseable {
         // The sub-block drawdown and inlet current live in the surface grid.
         if (!write(donor,Blocks.AIR.defaultBlockState())) {
             dirty.add(ChunkPos.containing(donor).pack());
-            basin.add(site);
             return true;
         }
         grid.debit();
-        session.reserved.add(site.pos.asLong());
-        // Pressure is transmitted through a wet basin. Only the moving
-        // front needs to travel over dry ground at the discharge speed.
-        int travel=jet.ticks+(int)Math.ceil(site.drySteps/Math.max(1.0,speed)*20);
-        saved.flight().add(new DrainStore.Parcel(donor,site.pos,level.getGameTime()+travel));
+        saved.flight().add(new DrainStore.Parcel(donor,impact,level.getGameTime()+jet.ticks,BasinWater.FULL,speed));
         session.store.setDirty();
-        expand(site,false);
         lastLaunch=age;
         notifyFlow(speed);
         return true;

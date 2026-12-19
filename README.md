@@ -148,8 +148,9 @@ drag neighbouring blocks along with it.
 Place a bucket of water above a ledge. Nearby outlets feed a stream of particles which accelerate
 under gravity, exchange momentum, hit the terrain and spread across shelves. The mod rebuilds a
 smooth surface from their density. When the stream hits a pool, it sends waves and foam out
-from the actual point of impact. Ordinary water blocks still control swimming, buckets and world
-updates, so the visible stream can diverge from the blocks that affect a swimmer.
+from the point of impact. By default, ordinary water blocks control swimming, buckets and world
+updates. Enable the [drain rule](#draining-a-lake-or-ocean-into-a-cave) for finite water
+in the receiving basin.
 
 ### Water sandbox
 
@@ -339,13 +340,14 @@ default and requires the native library on the server. Use the same mod build on
 ends. Keep water rendering enabled to see the falling stream.
 
 1. Run `/gamerule physicsbruhh:drain_water true`. While enabled, neighbouring sources
-   cannot replace missing water, including in infinite-water farms. A source on a flat
-   floor no longer clones a shallow skirt of flowing water.
+   cannot replace missing water, including in infinite-water farms. Try a single
+   bucket on a dry, level floor. Its contents spread into a shallow layer.
 2. Open a hole in the bottom or side over a lower, open cavity. A one-block sill works
    if there is a drop immediately outside. A deeper opening produces a faster jet.
 3. Plug the hole to stop the discharge. Water already in flight still lands.
-   `/gamerule physicsbruhh:drain_water false` restores normal renewal. It leaves the
-   transferred water in place. Nearby sources may start to refill gaps again.
+   `/gamerule physicsbruhh:drain_water false` restores normal renewal for ordinary
+   sources. Finite water already in the basin continues to settle. Keep the mod
+   installed in worlds containing these blocks.
 
 ![Pressure falling as the tank on the left empties](docs/water/pressure.webp)
 
@@ -364,19 +366,42 @@ open another outlet lower down. Large oceans take time even at high pressure.
 
 ![Bottom outlet closing and reopening above the receiving pool](docs/water/drain.webp)
 
-The server accumulates fractional discharge at `0.62 × sqrt(2gh)` cubic metres per
-second for a one-block opening. It debits whole sources, tracks their travel time and
-fills reachable low cells first. The world saves outlets and outstanding transfers.
-The server uses a column model and ballistic trajectories. A falling jet occupies no
-vanilla flowing-water cells, so it cannot be climbed or collected with a bucket in midair.
+For a one-block opening, the server accumulates discharge at `0.62 × sqrt(2gh)` m³/s.
+It removes whole sources from the reservoir and tracks the volume in flight. A parcel
+arrives along a ballistic path and enters the impact column over several ticks. Both
+the remaining amount and the arrival time survive a save. A falling jet occupies no
+vanilla flowing-water cells, so it cannot be climbed or collected in midair.
+
+Rust updates the receiving water at 20 Hz. Gravity fills empty space below a cell.
+Water crosses shared faces according to the pressure gradient, horizontal momentum
+and the incoming jet's downward impulse. Each transfer subtracts the same amount
+it adds on the other side. The world stores the result in `physicsbruhh:basin_water`
+in units of 1/128 m³. Only a full cell can fill a bucket. The game approximates
+swimming depth with its ordinary fluid levels. The renderer and FLIP collisions use
+the finer depth. Small amounts can remain as a film on the floor.
+
+The server processes up to 512 awake cells and their immediate neighbours per
+dimension per tick. Settled cells wake when their surroundings change. Unloaded
+faces stay closed until the adjacent chunk loads. Water amounts persist in chunk
+data. Local velocities restart from rest after unloading.
 
 Near the player, Rust emits FLIP particles from the aperture and reconstructs the
-stream from their density. Impacts stir the surface and produce spray. Connected
-surface currents carry foam and floating plants toward the hole. Standing water uses
-shared corner elevations, a tapered shoreline and depth-dependent absorption. Local
-waves and spray have a finite rendering range independent of the server drain.
+stream from their density. The renderer uses surface velocity to advect ripples and
+estimate where a refracted ray leaves the jet. Detached markers become spray.
+Repeated impacts entrain air independently of the wave impulse. Both the CPU and
+compute solvers carry foam across wet faces, spread it and let it decay. Waves,
+spray and foam have a finite rendering range independent of the server drain.
 
-To check the reservoir independently of rendering, run
+![Aeration and spray at the impact point](docs/water/whitewater.png)
+
+To reproduce the side-outlet test, build an enclosed tank with an internal volume of
+6 × 7 × 5 blocks and an empty 13 × 7 basin with its floor five blocks lower. Open
+one block in the centre of the shared wall at the tank floor. After the jet stops
+and the water settles, the mean depth should be 210 / 91 ≈ 2.31 blocks. Watch for
+the thin wetting front crossing the floor, then the pool rising across its full width.
+
+To check the receiver and reservoir independently of rendering, run
+`cargo test --release --locked --lib water::basin` and
 `cargo test --release --locked --lib water::drain` in `native/`. The large-basin
 case removes all 3,151,875 units of a 1,025 × 1,025 × 3 reservoir. It advances
 the volume counter directly to test connectivity. It does not measure Minecraft
@@ -440,7 +465,7 @@ The shader option keeps free streams on the CPU.
 
 The numerical GPU smoke test runs with `python tools/rig/water.py` from the repository root.
 It needs NumPy, ModernGL and an EGL compute context. It checks wave speed at two depths,
-shoreline isolation, vortex drawdown and the texture sent to the renderer.
+shoreline isolation, foam buildup and decay, vortex drawdown and the texture sent to the renderer.
 With the same dependencies, `python tools/rig/lava.py` checks that an unstirred lake moves,
 higher viscosity damps the motion and the banks form crust faster than the interior.
 

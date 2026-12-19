@@ -56,6 +56,13 @@ void main() {
         float r=dot(d,d);
         if (r>=1.0) continue;
         float k=(1.0-r)*(1.0-r);
+        if (impulse.z<0.0) {
+            // Bubble dose. Reject other storeys and solid banks.
+            ivec2 origin=ivec2(floor(impulse.xy/Frame.x));
+            if (face(h,bed(origin))>0.0)
+                q.a+=(1.0-q.a)*clamp(impulse.w*k,0.0,1.0);
+            continue;
+        }
         q.r+=0.017*impulse.w*k*(1.0-4.0*r);
         q.a=max(q.a,k*max(0.0,abs(impulse.w)-0.25)*0.30);
     }
@@ -96,8 +103,15 @@ void main() {
     // and solid shorelines have zero normal discharge.
 
     vec3 localVortex=vortex(p);
-    vec2 back=vec2(i)+0.5-ratio*(q.gb+localVortex.yz);
-    vec4 carried=textureLod(State,back/vec2(textureSize(State,0)),0.0);
+    // Upwind transport on wet faces only. Surface turbulence spreads
+    // bubbles without sending them through a bank or onto another floor.
+    vec4 neighbours=vec4(l.a,r.a,u.a,d.a);
+    vec4 wet=sign(vec4(hl,hr,hu,hd));
+    vec4 delta=(neighbours-q.a)*wet;
+    vec2 drift=0.5*(q.gb+vec2(l.g,u.b))+localVortex.yz;
+    vec4 weights=max(vec4(drift.x,-drift.x,drift.y,-drift.y)*ratio,0.0);
+    weights*=min(1.0,0.60/max(0.001,dot(weights,vec4(1.0))));
+    float carried=q.a+dot(delta,weights+vec4(0.22*ratio/Frame.x));
     vec2 stepX=vec2(Frame.x,0.0),stepY=stepX.yx;
     float head=q.r-localVortex.x;
     vec2 force=gravity*ratio*(vec2(head)-vec2(r.r-equilibrium(p+stepX),d.r-equilibrium(p+stepY)));
@@ -111,7 +125,7 @@ void main() {
     float slope=length(force)/(gravity*dt);
     float bubbles=smoothstep(0.46,1.75,slope)*min(1.0,length(velocity));
     q=vec4(0.9996*(q.r+change),hr>0.0 ? velocity.x : 0.0,hd>0.0 ? velocity.y : 0.0,
-           max(carried.a*0.994,bubbles));
+           max(carried*0.996,bubbles));
 #endif
     float edge=min(min(p.x,p.y),min(32.0-p.x,32.0-p.y));
     q*=mix(0.78,1.0,smoothstep(0.0,2.1,edge));

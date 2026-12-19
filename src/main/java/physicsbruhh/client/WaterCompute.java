@@ -82,7 +82,7 @@ final class WaterCompute implements AutoCloseable {
         int p = count++ * 4;
         impulses[p] = (float) (px - SURFACE.x());
         impulses[p+1] = (float) (pz - SURFACE.z());
-        impulses[p+2] = Math.clamp(r, 0.18f, 4f);
+        impulses[p+2] = Math.copySign(Math.clamp(Math.abs(r), 0.18f, 4f),r);
         impulses[p+3] = force;
     }
 

@@ -17,6 +17,7 @@ import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
 import physicsbruhh.WaterSource;
 import physicsbruhh.WaterDrain;
+import physicsbruhh.BasinWater;
 import physicsbruhh.sim.JetMesh;
 import physicsbruhh.sim.NativeWater;
 import physicsbruhh.sim.WaterJet;
@@ -301,7 +302,7 @@ final class WaterStreams implements WaterJet.World, NativeWater.Terrain {
         if (rust != null) {
             rust.retain = WaterClient.choice.equals("flip");
             rust.jets(x, y, z, amount, fast, this, this, mesh);
-            if (WaterLab.flood!=null) WaterClient.SPRAY.capture(rust,eye);
+            WaterClient.SPRAY.capture(rust,eye);
         }
         else simulation.mesh(mesh, x, y, z, fast);
     }
@@ -311,6 +312,8 @@ final class WaterStreams implements WaterJet.World, NativeWater.Terrain {
         var state = level.getBlockState(pos);
         boolean pool=state.is(Blocks.WATER) && !hidden.contains(pos.asLong())
                 && (state.getFluidState().isSource() || WaterLab.flood != null && WaterLab.flood.contains(pos));
+        int depth=BasinWater.amount(state);
+        int background=depth>0 ? -2-depth : pool ? -2 : 0;
         var shape = state.getCollisionShape(level, pos);
         if (shape!=Shapes.block() && actorCells.contains(pos.asLong())) {
             int start=boxes.position(), count=0;
@@ -318,7 +321,7 @@ final class WaterStreams implements WaterJet.World, NativeWater.Terrain {
                 var part=actors.get(i);
                 if (!part.bounds().intersects(x,y,z,x+1,y+1,z+1)) continue;
                 if (boxes.remaining()<15) { boxes.position(start); return -1; }
-                if (count++==0) boxes.put(0).put(pool ? -2 : 0);
+                if (count++==0) boxes.put(0).put(background);
                 part.write(boxes,x,y,z);
             }
             if (count>0) {
@@ -331,7 +334,7 @@ final class WaterStreams implements WaterJet.World, NativeWater.Terrain {
                 return start;
             }
         }
-        if (pool) return -2;
+        if (background!=0) return background;
         if (shape.isEmpty()) return 0;
         if (shape == Shapes.block()) return -1;
         var bounds = shape.toAabbs();
@@ -372,10 +375,17 @@ final class WaterStreams implements WaterJet.World, NativeWater.Terrain {
 
     @Override public void impact(double x, double y, double z, float speed, boolean pool) {
         if (pool) WaterPlants.impact(x,y,z,speed);
-        if (pool && hits++ < 10) WaterClient.WAVES.push(x, z, 0.59f + 0.062f * speed, -0.37f * speed);
-        if (speed > 3 && spray < 2) {
+        var waves=WaterClient.WAVES;
+        if (pool && hits++ < 10 && Math.abs(y-waves.level(x,z))<1.25) {
+            // The plunging jet does work on the pool. Drive the wave with
+            // momentum and entrain air according to excess kinetic energy.
+            waves.push(x,z,0.56f+0.052f*speed,-0.23f*speed);
+            float energy=Math.max(0,speed*speed-4f);
+            waves.aerate(x,z,0.54f+0.064f*speed,0.0045f*energy);
+        }
+        if (speed > 3 && spray < 3) {
             spray++;
-            WaterClient.SPRAY.splash(x, (float) y + 0.08f, z, 0.32f, 0.21f * speed);
+            WaterClient.SPRAY.splash(x, (float) y + 0.08f, z, 0.47f, 0.23f * speed);
         }
     }
 
@@ -392,7 +402,8 @@ final class WaterStreams implements WaterJet.World, NativeWater.Terrain {
                         | level.getBrightness(LightLayer.SKY, pos) << 4 | level.getBrightness(LightLayer.BLOCK, pos);
                 colours.put(pos.asLong(), packed);
             }
-            out.put(p, i, 7).put(packed);
+            float flow = WaterClient.rust == null ? 0x820800 | Math.round(63*p[i+3]) : mesh.flow[i/7];
+            out.put(p,i,3).put(flow).put(p,i+4,3).put(packed);
         }
     }
 }

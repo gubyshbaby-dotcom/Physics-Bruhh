@@ -1,4 +1,5 @@
 {
+  "block.physicsbruhh.basin_water": "Finite water",
   "entity.physicsbruhh.honey_goo": "Honey",
   "entity.physicsbruhh.slime_goo": "Slime",
   "gamerule.category.physicsbruhh.goo": "Physics Bruhh",
@@ -36,9 +37,9 @@
   "gamerule.physicsbruhh:physical_gas": "Fire and smoke are physical gas",
   "gamerule.physicsbruhh:physical_gas.description": "Fire, campfires, torches, lava, lit furnaces, burning creatures and explosions make flames and smoke that are simulated as gas: they rise, swirl, go round blocks and gather under ceilings. Each client computes and draws them for itself (/gaslook).",
   "gamerule.physicsbruhh.drain_water": "Drain reservoirs",
-  "gamerule.physicsbruhh.drain_water.description": "Open a bottom or side outlet to drain connected water across generated chunks. Source renewal stops. Transferred water stays in place when disabled.",
+  "gamerule.physicsbruhh.drain_water.description": "Drain connected water across generated chunks. Water spreads along the floor and fills depressions. Source renewal stops. Transferred water retains its volume when disabled.",
   "gamerule.physicsbruhh:drain_water": "Drain reservoirs",
-  "gamerule.physicsbruhh:drain_water.description": "Open a bottom or side outlet to drain connected water across generated chunks. Source renewal stops. Transferred water stays in place when disabled.",
+  "gamerule.physicsbruhh:drain_water.description": "Drain connected water across generated chunks. Water spreads along the floor and fills depressions. Source renewal stops. Transferred water retains its volume when disabled.",
   "gamerule.physicsbruhh.physical_lava": "Lava flows as a body",
   "gamerule.physicsbruhh.physical_lava.description": "Near players a block of lava that finds room next to it lets go and flows out as one thick, slow body that pours, spreads, cools and in the end is gone, instead of filling the blocks around it with copies of itself. It is as much lava as the block held. Lava that is already flowing, and lava far from any player, is left as it is.",
   "gamerule.physicsbruhh:physical_lava": "Lava flows as a body",

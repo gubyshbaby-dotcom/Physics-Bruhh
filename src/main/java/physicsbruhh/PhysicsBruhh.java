@@ -36,6 +36,11 @@ public class PhysicsBruhh {
     public static final String MODID = "physicsbruhh";
     public static final Logger LOGGER = LogUtils.getLogger();
 
+    private static final DeferredRegister.Blocks BLOCKS=DeferredRegister.createBlocks(MODID);
+    static final net.neoforged.neoforge.registries.DeferredBlock<BasinWater> BASIN=BLOCKS.registerBlock(
+            "basin_water",BasinWater::new,()->net.minecraft.world.level.block.state.BlockBehaviour.Properties
+                    .ofFullCopy(net.minecraft.world.level.block.Blocks.WATER).noLootTable());
+
     public static final DeferredRegister.Entities ENTITIES = DeferredRegister.createEntities(MODID);
     public static final DeferredHolder<EntityType<?>, EntityType<GooEntity>> HONEY_GOO = ENTITIES.registerEntityType(
             "honey_goo", GooEntity::new, MobCategory.MISC, b -> b.sized(0.9F, 0.3F).clientTrackingRange(8).updateInterval(20));
@@ -72,6 +77,7 @@ public class PhysicsBruhh {
     public static final Supplier<GameRule<Boolean>> PHYSICAL_LAVA = () -> physicalLava;
 
     public PhysicsBruhh(IEventBus modBus, ModContainer container) {
+        BLOCKS.register(modBus);
         ENTITIES.register(modBus);
         COMPONENTS.register(modBus);
         modBus.addListener((RegisterPayloadHandlersEvent e) -> {

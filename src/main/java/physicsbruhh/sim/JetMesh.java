@@ -15,6 +15,7 @@ public final class JetMesh {
     private float[] density, air;
     private final float[] values = new float[8];
     public final float[] points = new float[MAX_VERTICES * 7];
+    public final float[] flow = new float[MAX_VERTICES];
     public final int[] indices = new int[MAX_QUADS * 4];
     public int quads, vertices, x, y, z;
     private int size, used, scale;

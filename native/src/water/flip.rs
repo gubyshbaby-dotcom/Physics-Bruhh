@@ -306,9 +306,17 @@ impl Grid {
             let mid = [0, 1, 2].map(|a| p.p[a] + 0.5 * dt * pic[a].clamp(-17.0, 17.0));
             p.transport = self.sample(mid, pic, false).0.map(|u| u.clamp(-17.0, 17.0));
             let cell = &self.cells[self.slots[key(coords(p.p))] as usize];
-            let air = (1.0 - cell.mass / 10.0).clamp(0.0, 1.0);
-            p.foam = (p.foam * (1.0 - 1.6 * dt))
-                .max((0.16 * (mismatch.sqrt() - 0.85) * air).clamp(0.0, 1.0));
+            // Entrained air follows the FLIP markers. Above a threshold,
+            // fast exposed flow strips air into the boundary layer. Relative
+            // motion at collisions adds a much stronger, local source.
+            let exposure = (1. - cell.mass / 8.).clamp(0., 1.);
+            let speed2 = pic.iter().map(|u| u * u).sum::<f32>();
+            p.surface_motion(cell.mass, pic, speed2);
+            let shear = (speed2.sqrt() - 3.5).max(0.);
+            let churn = (mismatch.sqrt() - 0.48).max(0.);
+            let rate = exposure * (0.020 * shear * shear + 1.65 * churn);
+            let decay = 0.62 + 0.70 * (1. - exposure);
+            p.foam = (p.foam + dt * rate) / (1. + dt * (decay + rate));
         }
     }
 }
