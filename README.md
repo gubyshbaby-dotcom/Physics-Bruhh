@@ -173,6 +173,35 @@ are cleared on leaving the world. The separate persistent source below also affe
 | --- | --- | --- |
 | ![Opposing nozzles](docs/water/collision.png) | ![Vortex in a pool](docs/water/vortex.png) | ![A travelling wave](docs/water/surge.png) |
 
+### 3D FLIP
+
+Open **FLIP** in `/waterlook lab` and stand in front of an empty basin. The default **Pour**
+releases a 2 × 2 × 2 block volume six blocks ahead and one block above your feet. Adjust the
+dimensions, elevation, speed, heading and spin before pouring. Try a second pour upstream of
+the first one. **Undo** removes the last batch of markers. **Clear** empties the local particle
+pool. An active nozzle will immediately start filling it again.
+
+| FLIP editor | First contact | Water spreading around a wall |
+| --- | --- | --- |
+| ![FLIP controls](docs/water/flip-lab.png) | ![Initial impact](docs/water/flip-pour.png) | ![Flow around a corner](docs/water/flip-spread.png) |
+
+Free streams and finite pours share one native pressure solve. Rust deposits particle velocities
+on the faces of a staggered 3D grid with three cells per block along each axis and eight initial
+markers per cell. It applies gravity, closes solid faces and solves for pressure in the wet cells.
+The updated particle velocity combines 96% FLIP and 4% PIC. Midpoint integration and swept
+block contacts run in two to four substeps per game tick. Water can travel both above and below
+a shelf at the same horizontal position.
+
+- `/waterlook flip` keeps runoff from continuous sources in the local simulation beyond its
+  normal 2.7-second lifetime. Finite pours persist in all native modes. The limit is 12,288
+  markers, about 57 blocks of seeded liquid. An oversized batch is rejected as a whole.
+- Markers entering pools transfer a disturbance to the surface simulation. Markers in solid
+  blocks or outside the local box (23 blocks on each side of the camera) leave the solver.
+  This client sandbox does not save volumes, create source blocks or change swimming rules.
+- `/waterlook info` shows the wet cell count and the RMS divergence error before and after the
+  pressure solve, including the small volume correction. Fast mode reduces pressure iterations
+  and surface sampling. A separate mesh budget lowers sampling for dispersed sheets.
+
 ### World effects
 
 **Use a disposable world or a backup. A tsunami can permanently break blocks.** The editor opens
@@ -183,20 +212,31 @@ server and clients should use the same mod build.
 
 | Command | Result |
 | --- | --- |
-| `/waterforce surge 8 9 5.5 180` | Starts a 5.5-block crest eight blocks ahead, with a half-width of nine. It travels away from you toward the far shore. Set the angle to 0 for a wave heading back toward you. |
+| `/waterforce surge 8 11 7.5 180` | Starts a 7.5-block crest eight blocks ahead, with a half-width of eleven. It travels away from you toward the far shore. Set the angle to 0 for a wave heading back toward you. |
 | `/waterforce vortex 8 8 3.8 1` | Starts an eight-block whirlpool with a peak tangential speed of 3.8 blocks/s. Use −1 as the last argument to reverse spin. Both directions pull inward and down. |
 | `/waterforce stop` | Ends the active event in this dimension and removes its temporary flowing layers from loaded chunks. Broken blocks, drops and entity positions stay changed. |
 
-A dimension can run one wave for five seconds or one whirlpool for twelve seconds. The server
+A dimension can run one wave for 125 ticks or one whirlpool for twelve seconds. The server
 samples connected water and terrain in loaded chunks. The surge uses a 49 × 49 finite-volume
 shallow-water grid with wetting and drying, bed steps, friction and four substeps per game tick.
 A single direct buffer crosses JNI. The model tracks one surface per column, up to six blocks
-of initial water depth and six blocks of rise. A wave can overtop low ground, run inland and
+of initial water depth and nine blocks of rise. A wave can overtop low ground, run inland and
 move players, mobs, boats and loose items. Depth and momentum determine the impulse. Pressure
-can remove one exposed block per column, up to eight per tick, with a hardness limit of 2.
+can remove one exposed block per column, up to eight per tick and 64 per event, with a hardness limit of 2.
 Unbreakable blocks and block entities are excluded from direct erosion. Minecraft neighbour
-updates and ordinary fluid behaviour can cause further changes. The model approximates erosion
-and has no overturning crests or underground flow network.
+updates and ordinary fluid behaviour can cause further changes. The server models surface runoff.
+Nearby clients reconstruct the crest from water levels and release 3D FLIP sheets and spray
+from its highest points. The particle details do not feed damage back to the server.
+
+Strong wave and jet impacts also drive a client ragdoll on living models with a body part.
+The torso, head and four limbs follow constrained endpoints with damping and block contact.
+Humanoids and quadrupeds use their own limb names. Living mobs recover over 42 ticks.
+Death can trigger the same pose until the entity disappears. The server continues to use
+the normal entity collision box. Custom skeletons can have limited or no articulation.
+
+| Breaking crest | Mobs swept by the wave |
+| --- | --- |
+| ![Surge with spray](docs/water/breaker.png) | ![Impact on the test shore](docs/water/impact.png) |
 
 The server places flowing water in air and drains it as the crest passes. It leaves source
 blocks alone. The whirlpool uses a driven rotating flow over connected wet columns. Its
@@ -221,8 +261,8 @@ the library uses standard Minecraft controls. Developers can use
   Compute solver. Use `/gaslook info` to check the actual backend and `/gaslook high` for a finer
   grid. The server's physical gas rule still applies. These emitters do not ignite blocks.
 - `/lavalook lab` adjusts heat, cooling, viscosity and bubble rate on the client. Aim at an
-  open lava lake and use **Stir lava** to inject a positive or negative impulse. Heat diffuses
-  through a 256 × 256 surface grid. Crust grows faster at banks, damps waves, and breaks
+  open lava lake. Heating from below drives motion automatically. **Stir lava** adds an
+  optional impulse. Heat diffuses through a 256 × 256 surface grid. Crust grows faster at banks, damps waves, and breaks
   under strain. The controls affect lake rendering and surface motion. They leave the server's
   block conversion and damage rules unchanged.
 
@@ -263,17 +303,23 @@ Water absorbs light with depth. Warm seas have clear turquoise shallows and sun 
 the bottom, cold oceans have a deeper blue and swamps have suspended silt and much less swell.
 The properties blend at biome boundaries. Four wind waves combine with local disturbances
 from rain, moving boats, swimmers and falling objects. Steep crests and impacts trap air, and
-the current carries foam away as it fades.
+the current carries foam away as it fades. Bubble films fade into a softer foam at a distance.
 
-| Warm ocean | Swamp, same camera and pool |
+Swamps and mangrove swamps have floating patches of duckweed, lily pads with occasional
+flowers and reeds near solid banks. The plants react to surface displacement and currents.
+Their positions are seeded by world coordinates, so rebuilding a chunk keeps the same plants.
+They are client scenery and leave vanilla lily pads, collisions and block drops alone.
+
+| Warm ocean | Swamp with floating plants |
 | --- | --- |
-| ![Clear water with sunlight on the sand](docs/water/warm-ocean.png) | ![Murky green water with a calm surface](docs/water/swamp.png) |
+| ![Clear water with sunlight on the sand](docs/water/warm-ocean.png) | ![Duckweed, flowering lily pads and shoreline reeds](docs/water/swamp.png) |
 
 ### Performance and limits
 
 The default physics engine is Rust. It receives a batch of nearby collision shapes through JNI
-and returns a surface mesh and impact events. Java can run the same simulation if the native
-library is missing. The shader option keeps free streams on the CPU.
+and returns a surface mesh and impact events. With no native library the Java fallback
+supports basic jets and waves. The FLIP editor and server world experiments require Rust.
+The shader option keeps free streams on the CPU.
 
 - `/waterlook compute` uses OpenGL or Vulkan compute shaders for a 256 × 256 surface grid
   with eight substeps per game tick. Whirlpools and wave fronts automatically request this mode.
@@ -291,14 +337,16 @@ library is missing. The shader option keeps free streams on the CPU.
   effects continue until their sources are removed.
 - The client simulates the nearest water surface at each position in a moving 32 × 32 block
   area. The CPU grid has 128 × 128 cells at 40 Hz. The wave solver sleeps when undisturbed. Distant water uses a simpler mesh.
-- Up to eight nearby natural outlets and eight placed or sandbox sources share 1,800 particles and 96 spray
-  drops. Stand within 16 blocks of a placed source to see its jet. Runoff particles expire after
-  2.7 seconds. Natural outlet speed depends on the water height above the opening. This is a
+- Up to eight nearby natural outlets and eight placed or sandbox sources share a pool of
+  markers and 384 spray drops. Stand within 16 blocks of a placed source to see its jet.
+  The Java fallback supports 1,800 markers. Natural outlet speed depends on the water height above the opening. This is a
   local approximation of head pressure, with no simulation of enclosed pipe networks.
 
 The numerical GPU smoke test runs with `python tools/rig/water.py` from the repository root.
 It needs NumPy, ModernGL and an EGL compute context. It checks wave speed at two depths,
 shoreline isolation, vortex drawdown and the texture sent to the renderer.
+With the same dependencies, `python tools/rig/lava.py` checks that an unstirred lake moves,
+higher viscosity damps the motion and the banks form crust faster than the interior.
 
 ## Smoke and fire
 
@@ -438,11 +486,14 @@ around it with thinner and thinner copies of itself, for ever. With the game rul
 of something thick and liquid would do: **the block itself lets go**, and what was in it flows
 out as one body.
 
-- Break the block in front of lava, or pour a bucket of it out in the open: a second and a half
-  later (the time lava always took to start moving) the block is gone and its lava bulges out of
-  the hole, hangs over the edge as a thick tongue, pours down the wall as a rope and creeps over
-  the floor as a lobe a third of a block thick with a rounded front. It is slow: a block of lava
-  takes ten to twenty seconds to come out of a hole and half a minute to come to rest.
+![Lava from a bucket spreading and lighting the wall](docs/water/lava-pour.png)
+
+- Pour a bucket in the open. At the end of the placement tick, an exposed source with room
+  to flow becomes a viscous body of 1,728 particles. Water reactions take priority. There is
+  no need to open the editor. Enclosed lakes keep their blocks and simulate surface convection.
+- Opening a hole in the side of an existing pool releases lava when it next tries to spread.
+  Lava bulges over the edge, flows down the wall and creeps over the floor. A block can take
+  ten to twenty seconds to leave a hole and half a minute to come to rest.
 - **It is as much lava as the block held.** One block gives one block's worth; it does not go on
   coming. A layer of it stays behind wherever it has been (in the hole too).
 - **A lake drains block by block.** When a block has let go, the blocks of lava next to the gap
@@ -483,7 +534,7 @@ surface instead.
 
 | Part | Where | What it does |
 | --- | --- | --- |
-| Water | `native/src/water/` and `shaders/core/water.comp` | Particle interactions, terrain collisions, surface nets and a moving wave grid. The optional compute path shares the gas solver’s graphics backends. |
+| Water | `native/src/water/` and `shaders/core/water.comp` | 3D FLIP, terrain collisions, surface nets, server inundation and a moving wave grid. The optional compute path shares the gas solver’s graphics backends. |
 | Simulation core | `native/` (Rust) | Position-based fluid with a spring network on top: springs that creep and tear make honey, permanent springs make slime. Collides with block boxes, moving piston parts and creatures, sticks to surfaces, builds the surface mesh. Runs on several threads; the result does not depend on how many. |
 | Java twin | `src/main/java/physicsbruhh/sim/JavaSim.java` | The same algorithm in plain Java, single-threaded. Used when the native library cannot be loaded. CI checks that the two agree on the scenarios in `src/simcheck`. |
 | Server side | `GooEvents`, `GooEntity`, `GooCommands` | Decides when a block becomes goo (placement, piston about to move it), keeps a small marker entity so it is saved and synced, applies the blocks' effects to mobs and falls, runs `/goo clear`. |
