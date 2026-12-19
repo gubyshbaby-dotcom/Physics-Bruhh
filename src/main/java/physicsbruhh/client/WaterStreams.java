@@ -223,14 +223,18 @@ final class WaterStreams implements WaterJet.World, NativeWater.Terrain {
         }
         Arrays.fill(running, 0, nozzles, null);
         nozzles = total;
-        if (rust != null) rust.jets(x, y, z, amount, fast, this, this, mesh);
+        if (rust != null) {
+            rust.retain = WaterClient.choice.equals("flip");
+            rust.jets(x, y, z, amount, fast, this, this, mesh);
+        }
         else simulation.mesh(mesh, x, y, z, fast);
     }
 
     @Override public int sample(int x, int y, int z, FloatBuffer boxes) {
         pos.set(x, y, z);
         var state = level.getBlockState(pos);
-        if (state.is(Blocks.WATER) && state.getFluidState().isSource() && !hidden.contains(pos.asLong())) return -2;
+        if (state.is(Blocks.WATER) && !hidden.contains(pos.asLong())
+                && (state.getFluidState().isSource() || WaterLab.flood != null && WaterLab.flood.contains(pos))) return -2;
         var shape = state.getCollisionShape(level, pos);
         if (shape.isEmpty()) return 0;
         if (shape == Shapes.block()) return -1;

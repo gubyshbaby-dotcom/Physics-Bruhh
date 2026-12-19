@@ -52,14 +52,28 @@ public final class WaterForces {
         @Override public Type<Effect> type() { return TYPE; }
     }
 
+    public record Knock(int id, float x, float y, float z) implements CustomPacketPayload {
+        public static final Type<Knock> TYPE = new Type<>(Identifier.fromNamespaceAndPath(PhysicsBruhh.MODID, "water_knock"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, Knock> CODEC = StreamCodec.composite(
+                ByteBufCodecs.VAR_INT, Knock::id, ByteBufCodecs.FLOAT, Knock::x,
+                ByteBufCodecs.FLOAT, Knock::y, ByteBufCodecs.FLOAT, Knock::z, Knock::new);
+        @Override public Type<Knock> type() { return TYPE; }
+    }
+
+    static void knock(ServerLevel level, Entity e, double x, double y, double z) {
+        if (!(e instanceof LivingEntity) || e.isPassenger()) return;
+        PacketDistributor.sendToPlayersNear(level, null, e.getX(), e.getY(), e.getZ(), 56,
+                new Knock(e.getId(), (float)x, (float)y, (float)z));
+    }
+
     @SubscribeEvent
     public static void register(RegisterCommandsEvent event) {
         var cmd = Commands.literal("waterforce").requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS));
         for (boolean vortex : new boolean[]{true, false}) {
             cmd.then(Commands.literal(vortex ? "vortex" : "surge")
                     .then(Commands.argument("distance", FloatArgumentType.floatArg(2, 11))
-                    .then(Commands.argument("radius", FloatArgumentType.floatArg(1.5f, 11))
-                    .then(Commands.argument("power", FloatArgumentType.floatArg(0.2f, vortex ? 3.8f : 6))
+                    .then(Commands.argument("radius", FloatArgumentType.floatArg(1.5f, vortex ? 11 : 16))
+                    .then(Commands.argument("power", FloatArgumentType.floatArg(0.2f, vortex ? 3.8f : 9))
                     .then(Commands.argument("angle", FloatArgumentType.floatArg(-180, 180))
                     .executes(c -> start(c, vortex)))))));
         }
@@ -101,7 +115,7 @@ public final class WaterForces {
         if (at == null) { source.sendFailure(message("dry")); return 0; }
         double dir = yaw + Math.toRadians(angle);
         Effect effect = new Effect(at, radius, vortex && angle < 0 ? -power : power,
-                vortex ? 0 : (float)Math.sin(dir), vortex ? 0 : (float)-Math.cos(dir), vortex ? 240 : 100);
+                vortex ? 0 : (float)Math.sin(dir), vortex ? 0 : (float)-Math.cos(dir), vortex ? 240 : 125);
         WaterForces f = new WaterForces(level, effect, vortex);
         if (!f.init()) { source.sendFailure(message("native")); return 0; }
         ACTIVE.put(level, f);
@@ -133,7 +147,11 @@ public final class WaterForces {
     private final boolean[] seaWater = new boolean[COUNT];
     private final BlockPos.MutableBlockPos probe = new BlockPos.MutableBlockPos();
     private final boolean[] eroded = new boolean[COUNT];
+    private final int[] candidates = new int[MAX_BREAKS];
+    private final float[] loads = new float[MAX_BREAKS];
     private int age, cursor;
+    private int erosionBudget = 64;
+    private final java.util.Set<Integer> knocked = new java.util.HashSet<>();
 
     private WaterForces(ServerLevel level, Effect effect, boolean vortex) {
         this.level = level;
@@ -142,7 +160,7 @@ public final class WaterForces {
         x0 = effect.origin.getX() - HALF;
         z0 = effect.origin.getZ() - HALF;
         sea = effect.origin.getY() + 1;
-        bounds = new AABB(x0, sea - 6, z0, x0 + SIZE, sea + 7, z0 + SIZE);
+        bounds = new AABB(x0, sea - 6, z0, x0 + SIZE, sea + 11, z0 + SIZE);
     }
 
     private void broadcast(Effect update) {
@@ -175,9 +193,9 @@ public final class WaterForces {
                 if (level.getBlockState(p).isAir()) {
                     while (y > -5 && level.getBlockState(p.above(y)).isAir()) y--;
                 } else {
-                    while (y < 7 && !level.getBlockState(p.above(y + 1)).isAir()) y++;
+                    while (y < 10 && !level.getBlockState(p.above(y + 1)).isAir()) y++;
                 }
-                if (y > -5 && y < 7) grid.bed(i, y);
+                if (y > -5 && y < 10) grid.bed(i, y);
             }
         }
         if (!seaWater[queue[0]]) return false;
@@ -221,36 +239,69 @@ public final class WaterForces {
             double drag = vortex ? 0.55 : 0.42;
             e.push((vx * 0.05 - speed.x)*drag, (lift - speed.y)*drag, (vz * 0.05 - speed.z)*drag);
             e.syncVelocity = true;
+            if (e instanceof LivingEntity && vx*vx+vz*vz > 7 && knocked.size()<64 && knocked.add(e.getId()))
+                knock(level, e, vx, lift*20, vz);
         }
         return true;
     }
 
+    // Scan pressure independently of the placement budget. A large wave can
+    // sweep past a bank before the block update cursor has reached it.
+    private void erode() {
+        if (erosionBudget==0) return;
+        int n = 0;
+        for (int i = 0; i < COUNT; i++) {
+            int bed = (int)grid.bed(i);
+            if (eroded[i] || bed == WALL || bed <= 0) continue;
+            float load = grid.head(i) - (bed - 0.5f);
+            if (load <= 0 || n == MAX_BREAKS && load <= loads[n-1]) continue;
+            BlockPos p = probe.set(x0 + i % SIZE, sea + bed-1, z0 + i / SIZE);
+            if (!loaded(p)) continue;
+            var state = level.getBlockState(p);
+            if (state.isAir() || state.hasBlockEntity() || !state.getFluidState().isEmpty()) continue;
+            float hardness = state.getDestroySpeed(level, p);
+            if (hardness < 0 || hardness > 2) continue;
+            // Flat ground lies parallel to the flow. Reserve most damage
+            // for vertical obstacles and the exposed edge of the bank.
+            load -= 1.4f * hardness;
+            if (bed == 1) load -= 1.9f;
+            if (load <= 0 || n == MAX_BREAKS && load <= loads[n-1]) continue;
+            int k = Math.min(n, MAX_BREAKS-1);
+            while (k > 0 && loads[k-1] < load) {
+                candidates[k] = candidates[k-1];
+                loads[k] = loads[k-1];
+                k--;
+            }
+            candidates[k] = i;
+            loads[k] = load;
+            n = Math.min(n+1, MAX_BREAKS);
+        }
+        for (int k = 0; k < n && erosionBudget>0; k++) {
+            int i = candidates[k], bed = (int)grid.bed(i);
+            BlockPos p = pos(i, bed-1);
+            var state = level.getBlockState(p);
+            if (state.hasBlockEntity() || !state.getFluidState().isEmpty() || state.getDestroySpeed(level,p)<0) continue;
+            if (level.destroyBlock(p, true)) {
+                grid.bed(i, bed-1);
+                eroded[i] = true;
+                erosionBudget--;
+            }
+        }
+    }
+
     private void project() {
+        erode();
         // Rotate through the domain to avoid starving the far bank on large fronts.
-        int remaining = MAX_CHANGES, breaks = MAX_BREAKS;
+        int remaining = MAX_CHANGES;
         for (int k = 0; k < COUNT && remaining > 0; k++) {
             int i = cursor;
             cursor = (cursor + 1) % COUNT;
             int bed = (int)grid.bed(i);
             if (bed == WALL) continue;
-            float head = grid.head(i);
-            if (breaks > 0 && bed > 0 && !eroded[i] && head > bed - 0.5f) {
-                BlockPos p = pos(i, bed - 1);
-                if (!loaded(p)) continue;
-                var state = level.getBlockState(p);
-                float hardness = state.getDestroySpeed(level, p);
-                if (!state.isAir() && !state.hasBlockEntity() && state.getFluidState().isEmpty()
-                        && hardness >= 0 && hardness <= 2 && head > bed - 0.5f + 1.4f * hardness
-                        && level.destroyBlock(p, true)) {
-                    grid.bed(i, --bed);
-                    eroded[i] = true;
-                    breaks--;
-                }
-            }
             float surface = bed + grid.depth(i);
             int floor = seaWater[i] ? 0 : bed;
             if (surface < floor + 0.14f) continue;
-            for (int y = floor; y < 6 && y < surface - 0.14f && remaining > 0; y++) {
+            for (int y = floor; y < 9 && y < surface - 0.14f && remaining > 0; y++) {
                 BlockPos p = probe.set(x0 + i % SIZE, sea + y, z0 + i / SIZE);
                 if (!loaded(p)) break;
                 var state = level.getBlockState(p);

@@ -2,8 +2,10 @@
   "required": false,
   "minVersion": "0.8",
   "package": "physicsbruhh.mixin",
+  "client": ["RagdollMixin"],
   "mixins": [
-    "LavaFluidMixin"
+    "LavaFluidMixin",
+    "LavaPlacementMixin"
   ],
   "injectors": {
     "defaultRequire": 0

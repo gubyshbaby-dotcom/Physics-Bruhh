@@ -125,5 +125,14 @@
   "waterlab.physicsbruhh.reset": "Restore defaults",
   "waterlab.physicsbruhh.crust": "Crust and heat · 256 × 256",
   "waterlab.physicsbruhh.noLava": "No lava here",
-  "waterlab.physicsbruhh.heated": "Impulse added"
+  "waterlab.physicsbruhh.heated": "Impulse added",
+  "waterlab.physicsbruhh.flip": "FLIP",
+  "waterlab.physicsbruhh.width": "Width  %s m",
+  "waterlab.physicsbruhh.length": "Length  %s m",
+  "waterlab.physicsbruhh.elevation": "Above feet  %s m",
+  "waterlab.physicsbruhh.spin": "Spin  %s rad/s",
+  "waterlab.physicsbruhh.pour": "Pour",
+  "waterlab.physicsbruhh.flipMissing": "FLIP needs Rust",
+  "waterlab.physicsbruhh.flipCap": "FLIP capacity reached",
+  "waterlab.physicsbruhh.flipCount": "%s particles · %s cells"
 }

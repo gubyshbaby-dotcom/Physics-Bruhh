@@ -8,7 +8,7 @@ import physicsbruhh.sim.WaterSurface;
 
 /** A bounded pool of ballistic drops. Each can excite a smaller wave when it lands. */
 final class WaterSpray {
-    static final int LIMIT = 96;
+    static final int LIMIT = 384;
     private static final class Drop {
         double x, y, z;
         float vx, vy, vz, radius;
@@ -36,6 +36,23 @@ final class WaterSpray {
             d.vz = v * speed;
             d.vy = (0.085f + 0.042f * force) * (0.5f + 0.75f * random.nextFloat());
             d.radius = 0.014f + 0.034f * random.nextFloat();
+            d.age = 0;
+        }
+    }
+
+    void breaker(double x, double y, double z, float dx, float dz, float speed) {
+        for (int i = 0; i < 10 && size < LIMIT; i++) {
+            if (drops[size] == null) drops[size] = new Drop();
+            Drop d = drops[size++];
+            float along = speed * (0.036f + 0.026f*random.nextFloat());
+            float sideways = 0.12f*(random.nextFloat()-0.5f);
+            d.x = x + random.nextFloat()-0.5;
+            d.y = y + random.nextFloat()*0.35;
+            d.z = z + random.nextFloat()-0.5;
+            d.vx = along*dx - sideways*dz;
+            d.vz = along*dz + sideways*dx;
+            d.vy = 0.04f + 0.26f*random.nextFloat();
+            d.radius = 0.009f + 0.029f*random.nextFloat();
             d.age = 0;
         }
     }

@@ -41,7 +41,7 @@ final class WaterLab {
         remaining = effect.ticks();
         if (remaining == 0) { endEffect(); return; }
         boolean wave = effect.x() != 0 || effect.z() != 0;
-        flood = wave ? new FloodSurface(effect.origin()) : null;
+        flood = wave ? new FloodSurface(effect) : null;
         WaterClient.remap = true;
         WaterCompute.clearField();
         // The tall part of a world wave is already present as water blocks.
@@ -57,6 +57,7 @@ final class WaterLab {
     }
 
     static void reset() {
+        FlipLab.reset();
         clear();
         server = null;
         flood = null;
@@ -161,7 +162,10 @@ final class WaterLab {
     }
 
     static void panel(FluidLab ui) {
-        if (!world && tool == 3 && settings[3][1] > 1.8) settings[3][1] = 1.2;
+        if (!world && tool == 3) {
+            if (settings[3][1] > 1.8) settings[3][1] = 1.2;
+            if (settings[3][2] > 11) settings[3][2] = 7;
+        }
         for (int i = 0; i < TOOLS.length; i++) {
             int selected = i;
             ui.button(TOOLS[i], i%2, 1+i/2, 2, i == tool, () -> {
@@ -179,15 +183,15 @@ final class WaterLab {
             ui.slider("heading", s, 3, -180, 180, 6);
             ui.slider("pitch", s, 4, -80, 90, 7);
         } else {
-            ui.slider(tool == 2 ? "strength" : "amplitude", s, 1, 0.2, tool == 2 ? 3.8 : world ? 6 : 1.8, 4);
-            ui.slider("radius", s, 2, 1.5, 11, 5);
+            ui.slider(tool == 2 ? "strength" : "amplitude", s, 1, 0.2, tool == 2 ? 3.8 : world ? 9 : 1.8, 4);
+            ui.slider("radius", s, 2, 1.5, world && tool == 3 ? 16 : 11, 5);
             if (tool == 2) ui.button(s[3] > 0 ? "clockwise" : "reverse", 6,
                     () -> { s[3] *= -1; FluidLab.open(0); });
             else ui.slider("heading", s, 3, -180, 180, 6);
             ui.button(world ? "world" : "preview", 7, () -> {
                 world = !world;
                 notice = "";
-                if (tool == 3) s[1] = world ? 4.5 : 1.2;
+                if (tool == 3) { s[1] = world ? 7.5 : 1.2; s[2] = world ? 11 : 7; }
                 FluidLab.open(0);
             });
         }

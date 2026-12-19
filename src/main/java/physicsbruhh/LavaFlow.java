@@ -34,9 +34,9 @@ import physicsbruhh.sim.GooSim;
  * and what was in it oozes out through the opening as one piece, pours down, spreads and cools. It
  * is as much lava as the block held, and no more.
  *
- * <p>How: the one place the game asks "may this lava spread into that block" is hooked
- * ({@code mixin/LavaFluidMixin}); if the lava asking is a whole block (a source) it is taken out of
- * the world and a marker entity is left in its place, as for honey and slime. The clients turn the
+ * <p>New sources are checked at the end of the placement tick. Existing sources are checked
+ * when they try to spread into an opening. A released source leaves a marker entity in its
+ * place, as for honey and slime. The clients turn the
  * marker into simulated lava. Everything else about lava is left to the game: lava that is already
  * flowing goes on flowing as it always did, a block of lava next to water makes stone as ever, and
  * far from any player nothing changes at all, so the world generates the way it always has.
@@ -100,6 +100,38 @@ public final class LavaFlow {
         }
         release(level, from, direction);
         return true;
+    }
+
+    private static final java.util.Map<ServerLevel,java.util.LinkedHashSet<BlockPos>> placed = new java.util.IdentityHashMap<>();
+
+    public static void placed(ServerLevel level, BlockPos pos, BlockState state) {
+        if (!isLavaSource(state) || !level.getServer().isSameThread() || level.players().isEmpty()
+                || !level.hasNearbyAlivePlayer(pos.getX()+0.5, pos.getY()+0.5, pos.getZ()+0.5, NEAR)) return;
+        var pending = placed.computeIfAbsent(level, key -> new java.util.LinkedHashSet<>());
+        if (pending.size() < 512) pending.add(pos.immutable());
+    }
+
+    public static void flushPlacements() {
+        if (placed.isEmpty()) return;
+        var batch = new java.util.IdentityHashMap<>(placed);
+        placed.clear();
+        batch.forEach((level, pending) -> {
+            if (!enabled(level)) return;
+            for (BlockPos p : pending) {
+                if (!level.hasChunkAt(p) || !isLavaSource(level.getBlockState(p))) continue;
+                Direction spill = null;
+                boolean wet = false;
+                for (Direction side : Direction.values()) {
+                    BlockPos q = p.relative(side);
+                    if (!level.hasChunkAt(q) || !level.isInWorldBounds(q)) continue;
+                    if (level.getFluidState(q).is(FluidTags.WATER)) { wet = true; break; }
+                    if (side != Direction.UP && spill == null && level.getBlockState(q).isAir()) spill = side;
+                }
+                if (spill == null || wet) continue;
+                if (!room(level,p)) break;
+                release(level,p,spill);
+            }
+        });
     }
 
     private static boolean room(ServerLevel level, BlockPos at) {

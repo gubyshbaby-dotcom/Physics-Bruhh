@@ -98,11 +98,38 @@ final class WaterMesh implements FluidRenderer.Output, VertexConsumer {
                 data[a] = (properties[CORNERS[kind][k]] << 12) | height;
             }
         }
+        if ((properties[0] >> 8) >= 11) plants(first, region, pos);
+    }
+
+    /** Additional surface geometry only on exposed swamp source blocks.
+     * Stable world seeds keep the same patch when a section is rebuilt. */
+    private void plants(int first, BlockAndTintGetter region, BlockPos pos) {
+        if (((int)data[first] >> 8 & 7) != 0 || !region.getBlockState(pos.above()).isAir()
+                || !region.getFluidState(pos).isSource()) return;
+        long seed = net.minecraft.util.Mth.getSeed(pos);
+        float pick = (seed & 65535) / 65536f;
+        boolean bank = false;
+        for (Direction side : Direction.Plane.HORIZONTAL) {
+            if (region.getBlockState(pos.relative(side)).isSolidRender()) { bank = true; break; }
+        }
+        int blades = bank && pick < 0.58f ? 3 : 0;
+        if (blades == 0 && pick > (bank ? 0.79f : 0.16f)) return;
+        // Some pads carry a cup of petals. The two flower layers share the
+        // seed of the pad so that current, tilt and phase coincide.
+        boolean bloom = blades == 0 && ((seed >> 33) & 7) == 0;
+        int copies = bloom ? 3 : Math.max(1, blades);
+        for (int j = 0; j < copies; j++) {
+            if (data.length == used) data = Arrays.copyOf(data, used * 2);
+            System.arraycopy(data, first, data, used, 8);
+            data[used] += (blades == 0 ? 6 : 7) << 8;
+            data[used+1] = ((seed >> 17) & 65535) / 65536f + j;
+            used += 8;
+        }
     }
 
     static float height(float[] mesh, int face, int corner) {
         int h = (int) mesh[face + 4 + corner] & 4095;
-        return ((int) mesh[face] >> 11) + (mesh[face+2] >= 512 ? (h-2048)/511f : h/4095f);
+        return ((int) mesh[face] >> 11) + (mesh[face+2] >= 512 ? (h-2048)/192f : h/4095f);
     }
 
     private boolean fullCorner(int start) {

@@ -110,7 +110,7 @@ final class WaterClient {
             BlockPos eye = mc.getCameraEntity() == null ? mc.player.blockPosition() : mc.getCameraEntity().blockPosition();
             int x = (eye.getX() - WaterSurface.BLOCKS / 2 + 2) & ~3;
             int z = (eye.getZ() - WaterSurface.BLOCKS / 2 + 2) & ~3;
-            if (remap || x != WAVES.x() || z != WAVES.z() || Math.abs(eye.getY() - WAVES.y()) > 1) {
+            if (remap || WaterLab.flood != null || x != WAVES.x() || z != WAVES.z() || Math.abs(eye.getY() - WAVES.y()) > 1) {
                 fallsCount = 0;
                 STREAMS.begin(level);
                 WAVES.begin(x, eye.getY(), z);
@@ -231,13 +231,18 @@ final class WaterClient {
         if (Packs.active) return Component.translatable("commands.physicsbruhh.water.pack");
         if (broken || !WaterMesh.hooked || !WaterDraw.ready(true)) return Component.translatable("commands.physicsbruhh.water.unavailable");
         boolean light = choice.equals("fast") || !WaterDraw.ready(false);
-        return Component.translatable("commands.physicsbruhh.water.info", (choice.equals("compute") && !WaterCompute.unavailable() ? "Compute 256²" : light ? "fast" : "on") + (rust == null ? " / Java" : " / Rust"), WAVES.columns(), SPRAY.size,
+        var result = Component.translatable("commands.physicsbruhh.water.info", (choice.equals("compute") && !WaterCompute.unavailable() ? "Compute 256²" : light ? "fast" : "on") + (rust == null ? " / Java" : " / Rust"), WAVES.columns(), SPRAY.size,
                 STREAMS.outlets(), STREAMS.particles(), WaterDraw.faces, String.format(Locale.ROOT, "%.2f", stepMs));
+        if (rust != null) result.append(Component.literal(String.format(Locale.ROOT,
+                "  FLIP 3D%s · %d MAC · %.4f → %.4f", choice.equals("flip") ? "+" : "",
+                rust.activeCells(), rust.divergence(), rust.residual())));
+        else if (choice.equals("flip")) result.append(FluidLab.label("flipMissing"));
+        return result;
     }
 
     static void registerCommand(RegisterClientCommandsEvent event) {
         var cmd = Commands.literal("waterlook");
-        for (String mode : new String[]{"on", "fast", "compute", "off", "info"}) {
+        for (String mode : new String[]{"on", "fast", "compute", "flip", "off", "info"}) {
             cmd.then(Commands.literal(mode).executes(context -> {
                 if (!mode.equals("info")) {
                     choice = mode;

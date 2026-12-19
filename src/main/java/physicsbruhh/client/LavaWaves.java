@@ -52,7 +52,7 @@ final class LavaWaves {
     private LavaWaves() {}
 
     static final int BLOCKS = 64, CELLS = 4, ACROSS = BLOCKS * CELLS;
-    private static final int STEP_BYTES = 16 + 16 * 16, MOST_PUSHES = 16;
+    private static final int STEP_BYTES = 32 + 16 * 16, MOST_PUSHES = 16;
 
     private static final BindGroupLayout STEP_SET = BindGroupLayout.builder().withUniform("LavaWavesStep", UniformType.UNIFORM_BUFFER).build();
     /** The two textures the lava's surface is drawn with: the waves as they are now, and the map. */
@@ -250,6 +250,8 @@ final class LavaWaves {
             stepBuffer.rotate();
             try (GpuBufferSlice.MappedView view = stepBuffer.currentBuffer().map(false, true)) {
                 FloatBuffer out = view.data().order(ByteOrder.nativeOrder()).asFloatBuffer();
+                out.put(0, gridX & 1023).put(1, gridZ & 1023).put(2, 0).put(3, 0);
+                out = out.slice(4, out.capacity()-4);
                 out.put(0, dt).put(1, movedX).put(2, movedZ).put(3, pushes);
                 for (int i = 0; i < pushes; i++) {
                     out.put(4 + i * 4, (float) ((PUSH_AT[i * 2] - gridX) * CELLS)).put(5 + i * 4, (float) ((PUSH_AT[i * 2 + 1] - gridZ) * CELLS))

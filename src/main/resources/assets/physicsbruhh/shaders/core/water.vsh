@@ -17,6 +17,11 @@ vec3 biome(int code) {
     return vec3((code >> 20) & 15, (code >> 16) & 15, (code >> 12) & 15) / 15.0;
 }
 
+float normalComponent(int packedValues, vec2 st) {
+    vec4 n = vec4((ivec4(packedValues) >> ivec4(0,6,12,18)) & 63) / 31.0 - 1.0;
+    return mix(mix(n.x,n.y,st.y),mix(n.w,n.z,st.y),st.x);
+}
+
 void main() {
     int face = gl_VertexIndex / 4, k = gl_VertexIndex % 4;
     vec2 st = vec2(k >= 2 ? 1.0 : 0.0, (k == 1 || k == 2) ? 1.0 : 0.0);
@@ -64,13 +69,62 @@ void main() {
         ivec4 encoded = ivec4(h);
         bool surge = info.z >= 512.0;
         vec4 offsets = vec4(encoded & 4095);
-        h = float(bits >> 11) + (surge ? (offsets - 2048.0) / 511.0 : offsets / 4095.0);
+        h = float(bits >> 11) + (surge ? (offsets - 2048.0) / 192.0 : offsets / 4095.0);
         habitat.xyz = mix(mix(biome(encoded.x), biome(encoded.y), v), mix(biome(encoded.w), biome(encoded.z), v), u);
         habitat.w = float(flow >> 16);
+        if (kind >= 6) {
+            // Plants are bent, subdivided geometry in the near field. Their
+            // roots follow the same displaced surface as the water below.
+            float seed = fract(info.y);
+            float layer = floor(info.y);
+            float a = 6.2831853 * seed + (kind==7 ? layer*2.09 : 0.0);
+            vec2 axis = vec2(cos(a),sin(a));
+            vec2 local = st*2.0-1.0;
+            vec2 centre = vec2(0.5) + 0.13*vec2(sin(seed*61.0),cos(seed*42.0));
+            vec2 drift = (vec2(flow & 255,(flow>>8)&255)-128.0)/127.0;
+            float radius = 0.18 + 0.155*fract(seed*17.53);
+            vec2 at = centre + mat2(axis,vec2(-axis.y,axis.x))*local*radius;
+            float above = 0.014+0.016*dot(local,local);
+            if (kind == 7) {
+                at = centre + axis*local.x*0.36;
+                above = st.y*(0.48+0.46*fract(seed*137.1))-0.07;
+                at.x += 0.085*st.y*st.y*sin(a+Offset.w*1.6);
+            } else {
+                if (layer>0.0) {
+                    float scale = layer<1.5 ? 0.46 : 0.31;
+                    at = centre + mat2(axis,vec2(-axis.y,axis.x))*(scale*local-vec2(0.13,0.07))*radius;
+                    above=0.035+0.026*(layer-1.0)+radius*length(local)*(0.08+0.13*layer);
+                }
+                at += 0.035*drift*sin(Offset.w*1.5+a) + 0.01*axis*sin(Offset.w*1.1+a);
+            }
+            vec3 leaf = base + vec3(block.x+at.x, mix(mix(h.x,h.y,at.y),mix(h.w,h.z,at.y),at.x), block.y+at.y);
+            vec2 uv = (leaf.xz-Grid.xz)/float(EyeBlock.w);
+            float wave = Grid.w < 0.0 ? 0.0 : gridBlend(leaf,uv)*heightOf(texture(WaterWaves,uv));
+            float fade = 1.0 - smoothstep(12.0,17.0,length(leaf+Offset.xyz));
+#ifdef WATER_CUT
+            leaf.y += above + fade*(wave + swell(worldPhase(leaf),habitat.xyz).x*Sky.a);
+#else
+            leaf.y += above;
+#endif
+            disc = local;
+            facing = vec3(0,1,0);
+            current = vec4(seed,info.y,float(kind+1),float(light & 15)/15.0);
+            waterTint = vec4(0,0,0,float(light >> 4)/15.0);
+            fromCamera = leaf + Offset.xyz;
+            gl_Position = ProjMat*WaterView*vec4(fromCamera,1);
+            return;
+        }
         vec2 xz = st;
         float y = mix(mix(h.x, h.y, v), mix(h.w, h.z, v), u);
         float lift = 1.0;
         facing = vec3(-mix(h.w - h.x, h.z - h.y, v), 1.0, -mix(h.y - h.x, h.z - h.w, u));
+        if (surge && kind == 0) {
+            vec2 slope = vec2(normalComponent(rgb,st),normalComponent(flow,st));
+            facing = vec3(slope.x,sqrt(max(0.018,1.0-dot(slope,slope))),slope.y);
+            habitat.w = 0.0;
+            rgb = 0x3f76e4;
+            disc = vec2(1.0, y - float(bits >> 11) + float(int(info.z) >> 10));
+        }
         if (kind == 1) {
             facing = vec3(0, -1, 0);
             lift = 0.0;

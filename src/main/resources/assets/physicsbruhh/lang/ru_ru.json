@@ -125,5 +125,14 @@
   "waterlab.physicsbruhh.reset": "Вернуть настройки",
   "waterlab.physicsbruhh.crust": "Корка и тепло · 256 × 256",
   "waterlab.physicsbruhh.noLava": "Здесь нет лавы",
-  "waterlab.physicsbruhh.heated": "Импульс добавлен"
+  "waterlab.physicsbruhh.heated": "Импульс добавлен",
+  "waterlab.physicsbruhh.flip": "FLIP",
+  "waterlab.physicsbruhh.width": "Ширина  %s м",
+  "waterlab.physicsbruhh.length": "Длина  %s м",
+  "waterlab.physicsbruhh.elevation": "От ног  %s м",
+  "waterlab.physicsbruhh.spin": "Вращение  %s рад/с",
+  "waterlab.physicsbruhh.pour": "Вылить",
+  "waterlab.physicsbruhh.flipMissing": "FLIP требует Rust",
+  "waterlab.physicsbruhh.flipCap": "Лимит объёма FLIP",
+  "waterlab.physicsbruhh.flipCount": "%s частиц · %s ячеек"
 }

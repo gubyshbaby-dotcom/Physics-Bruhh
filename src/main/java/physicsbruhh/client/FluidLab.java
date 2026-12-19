@@ -13,8 +13,8 @@ import net.neoforged.fml.ModList;
 
 /** One form definition shared by LDLib2 and the lightweight client without LDLib2. */
 final class FluidLab {
-    private static final String[] TABS = {"water", "fire", "lava"};
-    private static final int[] ACCENT = {0xFF61E4D6, 0xFFFFB771, 0xFFFF8457};
+    private static final String[] TABS = {"water", "fire", "lava", "flip"};
+    private static final int[] ACCENT = {0xFF61E4D6, 0xFFFFB771, 0xFFFF8457, 0xFF80D5FF};
     private static int pending = -1;
     final int page;
     final Component title;
@@ -38,7 +38,7 @@ final class FluidLab {
         if (pending < 0 || mc.level == null || mc.player == null) return;
         int page = pending;
         pending = -1;
-        if (page == 0 && "off".equals(WaterClient.choice)) WaterClient.choice = "on";
+        if ((page == 0 || page == 3) && "off".equals(WaterClient.choice)) WaterClient.choice = "on";
         if (page == 2) LavaClient.chosen = true;
         FluidLab ui = new FluidLab(page);
         mc.gui.setScreen(ModList.get().isLoaded("ldlib2") ? LDFluidScreen.create(ui) : new BasicScreen(ui));
@@ -47,9 +47,9 @@ final class FluidLab {
     private FluidLab(int page) {
         this.page = page;
         title = label("lab");
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < TABS.length; i++) {
             int tab = i;
-            button(TABS[i], i, 0, 3, page == i, () -> {
+            button(TABS[i], i, 0, TABS.length, page == i, () -> {
                 if (tab == 0) WaterLab.open(); else open(tab);
             });
         }
@@ -57,6 +57,7 @@ final class FluidLab {
             case 0 -> WaterLab.panel(this);
             case 1 -> FireLab.panel(this);
             case 2 -> LavaLab.panel(this);
+            case 3 -> FlipLab.panel(this);
         }
         button("close", 10, () -> Minecraft.getInstance().gui.setScreen(null));
     }

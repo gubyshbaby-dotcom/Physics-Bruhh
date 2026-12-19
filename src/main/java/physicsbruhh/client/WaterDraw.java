@@ -131,7 +131,7 @@ final class WaterDraw {
                 float height = 0;
                 for (int c = 0; c < 4; c++) height += 0.25f * WaterMesh.height(data, i, c);
                 int wx = x + (bits & 15), wz = z + (bits >> 4 & 15);
-                int flow = (int) data[i + 3];
+                int flow = data[i+2]>=512 ? 0x8080 : (int) data[i + 3];
                 waves.put(wx, y + height, wz, ((flow & 255) - 128) / 127f, ((flow >> 8 & 255) - 128) / 127f);
                 if (flow >= 65536 && waves.level(wx, wz) == y + height) waterfall(wx, y + height, wz, flow >> 16);
             }

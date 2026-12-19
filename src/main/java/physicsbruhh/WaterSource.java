@@ -81,6 +81,8 @@ public final class WaterSource extends Entity {
                 if (e.isOnFire()) e.extinguishFire();
                 if (e instanceof ItemEntity || e.isPushable()) {
                     Vec3 impulse = path[i].subtract(path[i - 1]).scale(0.5).subtract(e.getDeltaMovement());
+                    if (impulse.lengthSqr()>0.05 && (tickCount+e.getId())%15<3)
+                        WaterForces.knock(level,e,impulse.x*20,impulse.y*20,impulse.z*20);
                     e.push(impulse.scale(e instanceof ItemEntity ? 0.56 : 0.28));
                 }
                 break;

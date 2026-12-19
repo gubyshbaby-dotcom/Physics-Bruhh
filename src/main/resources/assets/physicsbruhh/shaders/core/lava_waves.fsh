@@ -17,6 +17,7 @@ uniform sampler2D InSampler;      // the step before (the same three numbers)
 uniform sampler2D LavaWavesMap;   // where the lava is and the height it rests at, a pixel a block (lavaRest below)
 
 layout(std140) uniform LavaWavesStep {
+    vec4 ThermalOrigin;
     vec4 StepSet;        // x: seconds; y: how many cells the square has moved in x since the step before, z: in z; w: how many pushes
     vec4 StepPush[16];   // x, z: where, in cells from the square's least corner; z: how wide, in cells; w: how hard, blocks a second (up or down)
 };
@@ -59,6 +60,16 @@ void main() {
     float rising = (mine.g + dt * (SPEED*SPEED*bend.x + THICK*bend.y)) / (1.0 + dt*DRAG*viscosity);
     float cooling = max(0.1, LavaSet.w) * (1.0 + 2.0*banks) / max(0.5, LavaSet.y);
     float stirred = clamp(mine.b + 0.045*dt*bend.z, 0.0, 1.0) * exp(-dt*cooling / COOLS);
+    // Slow heating from below and buoyant overturn. The thermal pressure
+    // gradient across adjacent cells drives ripples even without a user impulse.
+    vec2 local = texCoord/LavaGridSet.z;
+    float t=LavaClock.x;
+    vec2 at=local+ThermalOrigin.xy;
+    float vents=sin(1.2333*at.x+0.74*t)*cos(1.8346*at.y-0.55*t)
+                +0.48*sin(2.9452*at.x+1.4726*at.y-0.83*t);
+    float source=smoothstep(0.42,1.35,vents)*(1.0-banks)*LavaSet.y;
+    stirred=clamp(stirred+dt*source*0.68*(1.0-stirred),0.0,1.0);
+    rising+=dt*(0.62*source - 0.075 - 0.14*bend.z - 1.8*mine.r)/(0.8+viscosity);
     vec2 cell = texCoord / e;
     int pushes = int(StepSet.w + 0.5);
     for (int i = 0; i < pushes; i++) {
