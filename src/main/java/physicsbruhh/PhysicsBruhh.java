@@ -66,6 +66,8 @@ public class PhysicsBruhh {
     public static final Supplier<GameRule<Boolean>> PHYSICAL_GAS = () -> physicalGas;
 
     private static GameRule<Boolean> physicalLava;
+    private static GameRule<Boolean> drainWater;
+    public static final Supplier<GameRule<Boolean>> DRAIN_WATER = () -> drainWater;
     /** {@code /gamerule physicsbruhh:physical_lava false} leaves lava to flow block by block, as the game has it. */
     public static final Supplier<GameRule<Boolean>> PHYSICAL_LAVA = () -> physicalLava;
 
@@ -88,6 +90,7 @@ public class PhysicsBruhh {
                 clearGoo = GameRules.registerBoolean(MODID + ":clear_goo", RULE_CATEGORY, false);
                 physicalGas = GameRules.registerBoolean(MODID + ":physical_gas", RULE_CATEGORY, true);
                 physicalLava = GameRules.registerBoolean(MODID + ":physical_lava", RULE_CATEGORY, true);
+                drainWater = GameRules.registerBoolean(MODID + ":drain_water", RULE_CATEGORY, false);
             }
         });
         modBus.addListener((RegisterGameRuleCategoryEvent e) -> e.register(RULE_CATEGORY));
@@ -97,6 +100,7 @@ public class PhysicsBruhh {
         NeoForge.EVENT_BUS.register(GooCommands.class);
         NeoForge.EVENT_BUS.register(GasRules.class);
         NeoForge.EVENT_BUS.register(WaterForces.class);
+        NeoForge.EVENT_BUS.register(WaterDrain.class);
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.tick.ServerTickEvent.Post e) -> LavaFlow.flushPlacements());
         SelfTest.register();
     }

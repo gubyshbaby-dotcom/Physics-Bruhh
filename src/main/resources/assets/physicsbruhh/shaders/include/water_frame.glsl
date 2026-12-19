@@ -10,6 +10,7 @@ layout(std140) uniform WaterFrame {
     vec4 Sky;        // sky colour, open dimension
     vec4 Mist;       // fog colour, camera underwater
     vec4 Ranges;     // environmental and distance fog
+    vec4 Weather;    // storm energy, synchronised game time, active world surge
 };
 
 uniform sampler2D WaterWaves;
@@ -24,7 +25,7 @@ vec2 worldPhase(vec3 relative) {
 vec3 swell(vec2 p, vec3 water) {
     const vec4 kx = vec4(110, 53, 256, -187) * (6.2831853 / 1024.0);
     const vec4 kz = vec4(41, 169, 105, 430) * (6.2831853 / 1024.0);
-    vec4 phase = kx * p.x + kz * p.y - Offset.w * vec4(2.66, 3.27, 4.04, 5.31);
+    vec4 phase = kx * p.x + kz * p.y - Weather.y * vec4(2775,3411,4214,5539) * (6.2831853/6553.6);
     vec4 a = mix(vec4(0.012, 0.008, 0.019, 0.008), vec4(0.113, 0.066, 0.046, 0.025), water.z);
     a *= 1.0 - 0.84 * water.x;
     vec4 s = sin(phase);
@@ -34,10 +35,21 @@ vec3 swell(vec2 p, vec3 water) {
     // at a 1024-block wrap. Dispersion follows omega = sqrt(g * |k|).
     const vec3 sx = vec3(584, 814, 375) * (6.2831853 / 1024.0);
     const vec3 sz = vec3(268, -332, 1085) * (6.2831853 / 1024.0);
-    vec3 chop = sx*p.x + sz*p.y - Offset.w*vec3(6.22,7.27,8.31);
+    vec3 chop = sx*p.x + sz*p.y - Weather.y*vec3(6488,7583,8668)*(6.2831853/6553.6);
     vec3 b = vec3(0.012,0.008,0.005) * (0.32+0.68*water.z) * (1.0-0.77*water.x);
     vec3 dg = b*cos(chop);
-    return swellField + vec3(dot(b,sin(chop)),dot(sx,dg),dot(sz,dg));
+    swellField += vec3(dot(b,sin(chop)),dot(sx,dg),dot(sz,dg));
+    // Match the native hull sampler. Weather grows long waves gradually,
+    // leaving the short-wave phase continuous as the rain clears.
+    if (Weather.x>0.0) {
+        const vec3 wx=vec3(56,85,-38)*(6.2831853/1024.0);
+        const vec3 wz=vec3(19,-57,141)*(6.2831853/1024.0);
+        vec3 phaseLong=wx*p.x+wz*p.y-Weather.y*vec3(1969,2586,3091)*(6.2831853/6553.6);
+        vec3 amp=vec3(0.61,0.31,0.18)*Weather.x*(0.14+0.86*water.z)*(1.0-0.85*water.x);
+        vec3 slopeLong=amp*cos(phaseLong);
+        swellField+=vec3(dot(amp,sin(phaseLong)),dot(wx,slopeLong),dot(wz,slopeLong));
+    }
+    return swellField;
 }
 
 float heightOf(vec4 sampleValue) {

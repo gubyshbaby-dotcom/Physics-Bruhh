@@ -58,6 +58,24 @@ impl Jets {
         self.particles.len()
     }
 
+    // After breakup the same FLIP markers are drawn as fine spray. Keep
+    // integrating them for impacts, without joining isolated drops into blobs.
+    pub fn spray(&self, out: &mut [f32]) -> usize {
+        let mut count = 0;
+        for p in &self.particles {
+            if p.group != CREST || p.age < 5 {
+                continue;
+            }
+            if count * 6 + 6 > out.len() {
+                break;
+            }
+            out[count * 6..count * 6 + 3].copy_from_slice(&p.p);
+            out[count * 6 + 3..count * 6 + 6].copy_from_slice(&p.v);
+            count += 1;
+        }
+        count
+    }
+
     fn rebase(&mut self, origin: [i32; 3]) {
         let delta = [0, 1, 2].map(|i| (self.origin[i] as i64 - origin[i] as i64) as f32);
         self.origin = origin;
@@ -221,14 +239,78 @@ impl Jets {
             return code;
         }
         let local = xyz.map(|v| v - v.floor());
-        let start = code as usize;
+        let mut start = code as usize;
+        let mut background = 0;
+        // A negative list header precedes the usual terrain boxes only in
+        // voxels touched by an animated bone. Transform to its unit cube.
+        if terrain[start] < 0. {
+            let count = (-terrain[start]) as usize;
+            background = terrain[start + 1] as i32;
+            start += 2;
+            for b in terrain[start..start + 12 * count].chunks_exact(12) {
+                let d = [0, 1, 2].map(|i| local[i] - b[i]);
+                if b[3..]
+                    .chunks_exact(3)
+                    .all(|a| (d[0] * a[0] + d[1] * a[1] + d[2] * a[2]).abs() <= 1.)
+                {
+                    return -1;
+                }
+            }
+            start += 12 * count;
+        }
         let n = terrain[start] as usize;
         for b in terrain[start + 1..start + 1 + n * 6].chunks_exact(6) {
             if (0..3).all(|a| local[a] >= b[a] && local[a] < b[a + 3]) {
                 return -1;
             }
         }
-        0
+        background
+    }
+
+    // An animated limb can sweep over a marker between snapshots. Project
+    // it onto the nearest free face before pressure projection. No allocation
+    // or 3-D search for particles that were already clear of the body.
+    fn displace(cells: &[usize], p: &mut Particle, terrain: &[f32]) -> bool {
+        let i = cells[key(p.p.map(|v| v.floor() as i32))];
+        if i == usize::MAX || terrain[i] <= 0. {
+            return false;
+        }
+        let start = terrain[i] as usize;
+        if terrain[start] >= 0. {
+            return false;
+        }
+        let mut best = f32::INFINITY;
+        let mut destination = p.p;
+        let local = p.p.map(|v| v - v.floor());
+        for b in terrain[start + 2..start + 2 + 12 * (-terrain[start]) as usize].chunks_exact(12) {
+            let d = [0, 1, 2].map(|i| local[i] - b[i]);
+            let dot = |a: &[f32]| d[0] * a[0] + d[1] * a[1] + d[2] * a[2];
+            if b[3..].chunks_exact(3).any(|axis| dot(axis).abs() > 1.) {
+                continue;
+            }
+            for axis in b[3..].chunks_exact(3) {
+                let inv_len = (axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]).sqrt();
+                for face in [-1., 1.] {
+                    let dist = (face - dot(axis)) / inv_len + 0.057 * face;
+                    if dist.abs() >= best {
+                        continue;
+                    }
+                    let q = [0, 1, 2].map(|j| p.p[j] + axis[j] * dist / inv_len);
+                    if Self::material(cells, q, terrain) != -1 {
+                        best = dist.abs();
+                        destination = q;
+                    }
+                }
+            }
+        }
+        if !best.is_finite() {
+            return false;
+        }
+        for j in 0..3 {
+            p.v[j] += (destination[j] - p.p[j]) * 8.;
+        }
+        p.p = destination;
+        true
     }
 
     fn advance(&mut self, mut p: Particle, terrain: &[f32], dt: f32) -> Option<Particle> {
@@ -291,7 +373,8 @@ impl Jets {
                 p.age = p.age.saturating_add(1);
                 (p.group != STREAM || keep || p.age <= 108)
                     && (p.group != CREST || p.age <= 66)
-                    && Self::material(cells, p.p, terrain) != -1
+                    && (Self::material(cells, p.p, terrain) != -1
+                        || Self::displace(cells, p, terrain))
             });
             let speed = self
                 .particles
@@ -334,6 +417,9 @@ impl Jets {
         loop {
             self.mesh.begin(scale);
             for p in &self.particles {
+                if p.group == CREST && p.age >= 5 {
+                    continue;
+                }
                 self.mesh.add(
                     p.p,
                     (p.foam + (-p.v[1] - 2.0).max(0.0) * 0.043).min(1.0),
@@ -366,6 +452,26 @@ impl Jets {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rotated_limb_preserves_water_and_space_at_corners() {
+        let p = [0.5, 0.5, 0.5];
+        let mut cells = vec![usize::MAX; 64 * 64 * 64];
+        cells[key([0; 3])] = 0;
+        let data = [
+            1., -1., -2., 0.5, 0.5, 0.5, 6., 6., 0., -2., 2., 0., 0., 0., 8., 0.,
+        ];
+        assert_eq!(Jets::material(&cells, p, &data), -1);
+        assert_eq!(Jets::material(&cells, [0.7, 0.3, 0.5], &data), -1);
+        assert_eq!(Jets::material(&cells, [0.7, 0.7, 0.5], &data), -2);
+        let mut marker = Particle {
+            p,
+            ..Particle::default()
+        };
+        assert!(Jets::displace(&cells, &mut marker, &data));
+        assert_eq!(Jets::material(&cells, marker.p, &data), -2);
+        assert!(marker.v.iter().any(|v| v.abs() > 0.));
+        assert!(!Jets::displace(&cells, &mut marker, &data));
+    }
     fn frame(j: &mut Jets, terrain: &mut [f32], block: impl Fn(i32, i32, i32) -> bool) {
         let n = j.prepare([0; 3], &[], terrain);
         for v in &mut terrain[..n] {

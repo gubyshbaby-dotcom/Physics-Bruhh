@@ -457,6 +457,10 @@ public final class GooClient {
         boolean holds = dx * dx + dy * dy + dz * dz <= HOLD_SPEED * HOLD_SPEED && !e.isInWaterOrRain()
                 && !(scanTick < shakenUntil && e == Minecraft.getInstance().player);
         if (dx * dx + dy * dy + dz * dz > 4.0) { dx = 0.0; dy = 0.0; dz = 0.0; } // teleported: not a shove
+        if (e instanceof net.minecraft.client.player.AbstractClientPlayer player) {
+            int end=PlayerShape.of(player).moving(player,o,kin,nk,dx,dy,dz,holds);
+            if (end>nk) return end;
+        }
         int i = nk * GooSim.KINEMATIC_FLOATS;
         kin[i] = -(e.getId() % 8_000_000 + 1); // creatures have negative ids: they push goo aside but do not make it stiffen like a piston does
         kin[i + 1] = (float) (box.minX - dx - o.getX()); kin[i + 2] = (float) (box.minY - dy - o.getY()); kin[i + 3] = (float) (box.minZ - dz - o.getZ());

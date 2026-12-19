@@ -25,6 +25,8 @@ pub struct Waves {
     grid: Vec<State>,
     scratch: Vec<State>,
     currents: bool,
+    // Coarse outer ring for vegetation, independent of the wave stencil.
+    fringe: Vec<[f32; 3]>,
 }
 
 impl Default for Waves {
@@ -37,6 +39,7 @@ impl Default for Waves {
             grid: vec![State::default(); SIZE],
             scratch: vec![State::default(); SIZE],
             currents: false,
+            fringe: Vec::new(),
         }
     }
 }
@@ -49,9 +52,22 @@ impl Waves {
     pub(super) fn origin(&self) -> [i32; 2] {
         self.origin
     }
+    pub(super) fn fringe(&mut self, data: &[f32]) {
+        self.fringe.resize(64 * 64, [DRY, 0., 0.]);
+        for (c, v) in self.fringe.iter_mut().zip(data.chunks_exact(3)) {
+            *c = [v[0], v[1], v[2]];
+        }
+    }
+
     pub(super) fn surface(&self, x: f32, z: f32) -> Option<(f32, [f32; 2])> {
         if !(0.0..BLOCKS as f32).contains(&x) || !(0.0..BLOCKS as f32).contains(&z) {
-            return None;
+            if !(-16.0..48.).contains(&x) || !(-16.0..48.).contains(&z) {
+                return None;
+            }
+            let c = self
+                .fringe
+                .get((z.floor() as i32 + 16) as usize * 64 + (x.floor() as i32 + 16) as usize)?;
+            return c[0].is_finite().then_some((c[0], [c[1], c[2]]));
         }
         let i = z as usize * BLOCKS + x as usize;
         // The foam transport grid measures drift in quarter-cells per tick.

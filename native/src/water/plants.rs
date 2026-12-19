@@ -7,7 +7,7 @@ use std::f32::consts::TAU;
 const DT: f32 = 0.05;
 const REED: u8 = 1;
 const DUCKWEED: u8 = 2;
-const LIMIT: usize = 2048;
+const LIMIT: usize = 5376; // <= 65536 texels even with three layers each
 
 #[derive(Default)]
 pub(super) struct Plants {
@@ -252,7 +252,7 @@ impl Plants {
             }
             // Keep removed roots around the edge of the moving patch. A
             // swallowed plant stays gone when a chunk is rebuilt in place.
-            [0, 2].iter().all(|&a| (-8.0..40.0).contains(&b.anchor[a]))
+            [0, 2].iter().all(|&a| (-20.0..52.0).contains(&b.anchor[a]))
         });
         for s in seeds.chunks_exact(8) {
             let key = [
@@ -269,60 +269,69 @@ impl Plants {
         }
         let surge = fields.chunks_exact(8).find(|f| f[7] == 2.);
         let mut faces = 0;
-        for b in self.bodies.values_mut() {
-            if b.gone {
-                continue;
+        // Pack the fine patch first. The outer ring moves with the same
+        // solver but needs only one quad per layer. Each body steps once.
+        let mut near = 0;
+        for fine in [true, false] {
+            for b in self.bodies.values_mut() {
+                let close = (b.anchor[0] - 16.).abs().max((b.anchor[2] - 16.).abs()) < 16.;
+                if close != fine || b.gone {
+                    continue;
+                }
+                // The original surface can be temporarily hidden by flood blocks.
+                // Otherwise a missing seed (e.g. a biome edit) removes every layer,
+                // including loose rafts. Preserve the key for subsequent remeshes.
+                if self.tick.wrapping_sub(b.seen) > 2
+                    && !surge.is_some_and(|f| {
+                        (b.anchor[0] - f[0]).abs() < 24.5 && (b.anchor[2] - f[1]).abs() < 24.5
+                    })
+                {
+                    continue;
+                }
+                let held = b.rooted;
+                let visible = b.step(waves, fields);
+                if held && !b.rooted {
+                    self.torn = self.torn.saturating_add(1);
+                }
+                if b.gone {
+                    self.swallowed = self.swallowed.saturating_add(1);
+                }
+                if !visible {
+                    continue;
+                }
+                let layers = if b.kind == REED || b.flower { 3 } else { 1 };
+                for layer in 0..layers {
+                    let base = 4 + faces * 16;
+                    out.get_mut(base..base + 16)?.copy_from_slice(&[
+                        b.p[0],
+                        b.p[1],
+                        b.p[2],
+                        b.seed + layer as f32,
+                        b.angle,
+                        b.bend[0],
+                        b.bend[1],
+                        b.depth,
+                        b.kind as f32,
+                        b.light,
+                        b.habitat,
+                        b.fallen,
+                        b.old[0],
+                        b.old[1],
+                        b.old[2],
+                        b.angle - DT * b.spin,
+                    ]);
+                    faces += 1;
+                }
             }
-            // The original surface can be temporarily hidden by flood blocks.
-            // Otherwise a missing seed (e.g. a biome edit) removes every layer,
-            // including loose rafts. Preserve the key for subsequent remeshes.
-            if self.tick.wrapping_sub(b.seen) > 2
-                && !surge.is_some_and(|f| {
-                    (b.anchor[0] - f[0]).abs() < 24.5 && (b.anchor[2] - f[1]).abs() < 24.5
-                })
-            {
-                continue;
-            }
-            let held = b.rooted;
-            let visible = b.step(waves, fields);
-            if held && !b.rooted {
-                self.torn = self.torn.saturating_add(1);
-            }
-            if b.gone {
-                self.swallowed = self.swallowed.saturating_add(1);
-            }
-            if !visible {
-                continue;
-            }
-            let layers = if b.kind == REED || b.flower { 3 } else { 1 };
-            for layer in 0..layers {
-                let base = 4 + faces * 16;
-                out.get_mut(base..base + 16)?.copy_from_slice(&[
-                    b.p[0],
-                    b.p[1],
-                    b.p[2],
-                    b.seed + layer as f32,
-                    b.angle,
-                    b.bend[0],
-                    b.bend[1],
-                    b.depth,
-                    b.kind as f32,
-                    b.light,
-                    b.habitat,
-                    b.fallen,
-                    b.old[0],
-                    b.old[1],
-                    b.old[2],
-                    b.angle - DT * b.spin,
-                ]);
-                faces += 1;
+            if fine {
+                near = faces;
             }
         }
         out.get_mut(..4)?.copy_from_slice(&[
             self.torn as f32,
             self.swallowed as f32,
             self.bodies.len() as f32,
-            -1.,
+            near as f32,
         ]);
         Some(faces)
     }
@@ -440,6 +449,31 @@ mod tests {
             assert_eq!(p.step(&w, &[], &[], &mut out), Some(1));
         }
         assert_eq!(p.step(&w, &[], &[], &mut out), Some(0));
+    }
+    #[test]
+    fn fringe_advects_on_both_sides_without_increasing_wave_resolution() {
+        let mut w = pool([0; 2], 0., 7.9);
+        let mut map = vec![0.; 64 * 64 * 3];
+        for c in map.chunks_exact_mut(3) {
+            c.copy_from_slice(&[7.9, 1., 0.]);
+        }
+        w.fringe(&map);
+        let mut seeds = Vec::new();
+        for x in [-12., 40.] {
+            let mut s = PAD;
+            s[0] = x;
+            s[3] = 2.;
+            s[7] = 0.;
+            seeds.extend(s);
+        }
+        let mut p = Plants::default();
+        let mut out = [0.; 36];
+        for _ in 0..40 {
+            assert_eq!(p.step(&w, &seeds, &[], &mut out), Some(2));
+        }
+        assert_eq!(out[3], 0.);
+        assert!(out[4].min(out[20]) > -10. && out[4].max(out[20]) > 42.);
+        assert!(w.surface(48., 0.).is_none());
     }
     #[test]
     fn moving_the_grid_keeps_world_position_and_layer_identity() {

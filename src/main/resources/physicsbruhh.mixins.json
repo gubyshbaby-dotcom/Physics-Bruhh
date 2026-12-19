@@ -2,8 +2,10 @@
   "required": false,
   "minVersion": "0.8",
   "package": "physicsbruhh.mixin",
-  "client": ["RagdollMixin"],
+  "client": ["RagdollMixin","BoatRendererMixin","AvatarPose"],
   "mixins": [
+    "BoatMixin",
+    "DrainMixin",
     "LavaFluidMixin",
     "LavaPlacementMixin"
   ],

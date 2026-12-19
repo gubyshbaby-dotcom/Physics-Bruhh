@@ -225,14 +225,16 @@ move players, mobs, boats and loose items. Depth and momentum determine the impu
 can remove one exposed block per column, up to eight per tick and 64 per event, with a hardness limit of 2.
 Unbreakable blocks and block entities are excluded from direct erosion. Minecraft neighbour
 updates and ordinary fluid behaviour can cause further changes. The server models surface runoff.
-Nearby clients reconstruct the crest from water levels and release 3D FLIP sheets and spray
-from its highest points. The particle details do not feed damage back to the server.
+Nearby clients reconstruct the crest from water levels. Foam pockets move across the face
+of the wave in world space. The overturning lip releases a short 3D FLIP sheet. After five
+particle steps its markers render as individual droplets, still moving and colliding in FLIP.
+Only the server determines damage.
 
 Strong wave and jet impacts also drive a client ragdoll on living models with a body part.
 The torso, head and four limbs follow constrained endpoints with damping and block contact.
 Humanoids and quadrupeds use their own limb names. Living mobs recover over 42 ticks.
-Death can trigger the same pose until the entity disappears. The server continues to use
-the normal entity collision box. Custom skeletons can have limited or no articulation.
+Death can trigger the same pose until the entity disappears. Custom skeletons can have
+limited or no articulation. Normal movement and combat retain their Minecraft hitboxes.
 
 | Breaking crest | Mobs swept by the wave |
 | --- | --- |
@@ -293,6 +295,12 @@ items and creatures and puts out burning entities along that path. The client ha
 detail, including splash droplets and runoff after impact. Water from these emitters never places
 blocks or permanently fills a dry room.
 
+For player contact the client samples the animated head, torso, arms and legs, including
+the local avatar in first person. Rust tests FLIP particles against the six rotated cuboids.
+An arm sweeping across a particle pushes it out to a free face. The viscous solver uses
+short moving boxes along each limb. The server estimates the six cuboids from the player's
+pose and facing to decide jet impulses. It cannot see custom client animations or armour.
+
 | Water from a wall under pressure | Fountain on a dry floor |
 | --- | --- |
 | ![Jet leaving a stone opening and hitting the pool](docs/water/jet.png) | ![A fountain arching over dry stone](docs/water/fountain.png) |
@@ -312,6 +320,44 @@ depth intersections with the bank collect broken lines of foam.
 | --- | --- |
 | ![Clear water with sunlight on the sand](docs/water/warm-ocean.png) | ![Sunlight reflected in wind-driven ripples](docs/water/low-sun.png) |
 
+### Waves and boats
+
+Try `/weather rain`, `/weather thunder` and `/weather clear` on an open sea. Three longer
+wave components grow and decay with rain and thunder. Water in swamps stays calmer.
+Rust samples the same wave phases under the bow, stern and both sides of each exposed boat.
+The height and slope affect buoyancy and drift alongside the current and paddle input. The
+renderer adds pitch and roll. The controlling client drives a ridden boat and the server
+drives an empty one. Vanilla still controls submersion. The weather model does not read
+back the local GPU wave grid.
+
+![A boat riding the swell during thunder](docs/water/storm.webp)
+
+### Draining a lake into a cave
+
+**This changes real blocks. Use a backup or a test world.** The rule is off by default
+and requires the native library on the server.
+
+1. Run `/gamerule physicsbruhh:drain_water true`. While enabled, neighbouring water
+   sources cannot generate new sources, including in infinite-water farms.
+2. Open a hole in the bottom or side of a reservoir over a lower, open cavity. The
+   vanilla water update starts the transfer. Give the water time to fall. Each full
+   source removed above becomes one full source below. Flowing levels show the stream.
+3. Plug the hole to stop the flow. Run `/gamerule physicsbruhh:drain_water false`
+   to restore normal water renewal. This does not undo the transfer. Neighbours may
+   refill parts of either basin once renewal resumes.
+
+![Water leaving a stepped tank and filling the lower chamber](docs/water/drain.webp)
+
+Rust follows neighbouring columns where their source layers overlap. When a ridge
+emerges, water trapped behind it stays in place. The solver computes discharge from
+the water head. A deeper inlet moves water faster. The server fills reachable low
+cells first, checks the path before moving a source and never forces chunks to load.
+Water below the inlet stays in the reservoir. Each outlet samples at most 129 × 129
+columns and explores up to 131,072 receiving positions. Up to four outlets can run per
+dimension. Transfers pause during a world wave or whirlpool. Unloading the inlet or
+restarting the world ends the job. Reopen the hole to start again. A whole infinite
+ocean beyond the loaded patch is outside this model.
+
 ### Floating plants
 
 Swamps and mangrove swamps have duckweed rafts, flowering lily pads and shoreline reeds.
@@ -329,7 +375,9 @@ client simulation.
 | --- | --- |
 | ![Duckweed, flowering lily pads and shoreline reeds](docs/water/swamp.png) | ![Rafts and torn stems spiralling into the vortex](docs/water/plant-vortex.webp) |
 
-Rust tracks the mod's plants in a moving 32 × 32 block patch. Each clump has a position,
+Rust tracks the mod's plants in a moving **64 × 64 block** patch. A 32 × 32 centre uses
+the detailed wave grid. The outer ring reads water levels and currents from cached
+section meshes and draws a single quad per layer. Each clump has a position,
 velocity, rotation and root strength. Its original block identifies it across chunk mesh
 rebuilds. The solver samples the local current and jet impacts. It estimates wave transport
 from the launch depth in Preview and from inundation height and direction in World mode.
@@ -362,7 +410,7 @@ The shader option keeps free streams on the CPU.
 - The client simulates the nearest water surface at each position in a moving 32 × 32 block
   area. The CPU grid has 128 × 128 cells at 40 Hz. The wave solver sleeps when undisturbed. Distant water uses a simpler mesh.
 - Up to eight nearby natural outlets and eight placed or sandbox sources share a pool of
-  markers and 384 spray drops. Stand within 16 blocks of a placed source to see its jet.
+  markers and 768 spray drops. Up to 1,024 airborne FLIP markers can render separately. Stand within 16 blocks of a placed source to see its jet.
   The Java fallback supports 1,800 markers. Natural outlet speed depends on the water height above the opening. This is a
   local approximation of head pressure, with no simulation of enclosed pipe networks.
 

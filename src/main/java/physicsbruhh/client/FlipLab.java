@@ -74,11 +74,11 @@ final class FlipLab {
         if (sim == null || player == null || !player.blockPosition().closerThan(e.origin(), 22)) return false;
         var eye = player.blockPosition();
         float speed = (float)Math.sqrt(9.81*(surface+1.5));
-        float h = Math.min(1.15f, surface*0.19f);
+        float h = Math.min(0.44f, surface*0.088f);
         int n = sim.volume(eye.getX(), eye.getY(), eye.getZ(), -1,
                 x-eye.getX()+0.5f, y-eye.getY()+surface-0.8f*h,
-                z-eye.getZ()+0.5f, 1.16f, h, 0.62f,
-                (float)Math.atan2(-e.x(), e.z()), e.x()*speed, 0.16f*speed, e.z()*speed, 0, 0.23f);
+                z-eye.getZ()+0.5f, 1.04f, h, 0.34f,
+                (float)Math.atan2(-e.x(), e.z()), e.x()*speed, 0.075f*speed, e.z()*speed, 0, 0.23f);
         if (n>0) WaterClient.SPRAY.breaker(x+0.5,y+(double)surface,z+0.5,e.x(),e.z(),speed);
         return n>0;
     }

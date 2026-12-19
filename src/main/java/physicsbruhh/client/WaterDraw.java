@@ -92,7 +92,7 @@ final class WaterDraw {
 
     static final class Section {
         final int x, y, z;
-        boolean flowing;
+        boolean flowing, planted;
         int count;
         float[] visible;
         final AABB bounds;
@@ -104,7 +104,10 @@ final class WaterDraw {
             y = SectionPos.y(key) << 4;
             z = SectionPos.z(key) << 4;
             visible = data = mesh;
-            for (int i = 2; i < mesh.length; i += 8) if (mesh[i] >= 256) { flowing = true; break; }
+            for (int i=0; i<mesh.length && !(flowing && planted); i+=8) {
+                flowing |= mesh[i+2]>=256;
+                planted |= ((int)mesh[i]>>8 & 7)>=6;
+            }
             count = mesh.length / 8;
             float low = 16, high = 0;
             for (int i = 0; i < mesh.length; i += 8) for (int c = 0; c < 4; c++) {
@@ -192,10 +195,10 @@ final class WaterDraw {
         faces = 0;
         if (main.getColorTextureView() == null || main.getDepthTextureView() == null || projection == null) return;
         int jets = STREAMS.quads();
-        if (SECTIONS.isEmpty() && SPRAY.size == 0 && jets == 0) return;
-        int most = Math.max(SPRAY.size, jets);
+        if (SECTIONS.isEmpty() && SPRAY.count() == 0 && jets == 0) return;
+        int most = Math.max(SPRAY.count(), jets);
         int cuts = fast ? FAST_CUT * FAST_CUT : CUT * CUT;
-        most = Math.max(most, WaterPlants.faces*cuts);
+        most = Math.max(most, Math.max(WaterPlants.near*cuts,WaterPlants.faces-WaterPlants.near));
         // The game has already rejected sections behind solid terrain. A water-only section
         // can have no vanilla render layers, so do not filter on IRenderableSection.isEmpty().
         for (var visible : event.getRenderableSections()) {
@@ -236,9 +239,9 @@ final class WaterDraw {
         }
         float partial = mc.getDeltaTracker().getGameTimeDeltaPartialTick(false);
         writeFrame(event, partial);
-        if (SPRAY.size > 0) {
+        if (SPRAY.count() > 0) {
             if (drops == null) drops = new MappableRingBuffer(() -> "Water spray",
-                    GpuBuffer.USAGE_UNIFORM_TEXEL_BUFFER | GpuBuffer.USAGE_MAP_WRITE, 16 + WaterSpray.LIMIT * 32);
+                    GpuBuffer.USAGE_UNIFORM_TEXEL_BUFFER | GpuBuffer.USAGE_MAP_WRITE, 16 + WaterSpray.CAPACITY * 32);
             drops.rotate();
             try (var mapped = drops.currentBuffer().map(false, true)) {
                 SPRAY.write(mapped.data().order(ByteOrder.nativeOrder()).asFloatBuffer(), camera.blockPos, partial);
@@ -270,7 +273,8 @@ final class WaterDraw {
                 main.getDepthTextureView(), OptionalDouble.empty())) {
             for (int i = 1; i >= 0; i--) {
                 var list = i == 1 ? near : far;
-                if (list.isEmpty() && (i == 1 ? WaterPlants.faces==0 : SPRAY.size == 0 && jets == 0)) continue;
+                int plantQuads = i==1 ? WaterPlants.near*cuts : WaterPlants.faces-WaterPlants.near;
+                if (list.isEmpty() && plantQuads==0 && (i==1 || SPRAY.count()==0 && jets==0)) continue;
                 pass.setPipeline(GooFluid.compiled((fast ? FAST : FULL)[i]));
                 pass.setUniform("Projection", projection);
                 pass.setUniform("WaterFrame", frame.currentBuffer());
@@ -286,19 +290,19 @@ final class WaterDraw {
                     pass.setUniform("WaterMesh", s.buffer);
                     pass.drawIndexed(s.count * (i == 1 ? cuts : 1) * 6, 1, 0, 0, 0);
                 }
-                if (i == 1 && WaterPlants.faces>0) {
+                if (plantQuads>0) {
                     pass.setUniform("WaterMesh",plants.currentBuffer());
-                    pass.drawIndexed(WaterPlants.faces*cuts*6,1,0,0,0);
-                    faces+=WaterPlants.faces;
+                    pass.drawIndexed(plantQuads*6,1,0,0,0);
+                    faces+=i==1 ? WaterPlants.near : plantQuads;
                 }
                 if (i == 0 && jets > 0) {
                     pass.setUniform("WaterMesh", streams.currentBuffer());
                     pass.drawIndexed(jets * 6, 1, 0, 0, 0);
                     faces += jets;
                 }
-                if (i == 0 && SPRAY.size > 0) {
+                if (i == 0 && SPRAY.count() > 0) {
                     pass.setUniform("WaterMesh", drops.currentBuffer());
-                    pass.drawIndexed(SPRAY.size * 6, 1, 0, 0, 0);
+                    pass.drawIndexed(SPRAY.count() * 6, 1, 0, 0, 0);
                 }
             }
         }
@@ -316,7 +320,7 @@ final class WaterDraw {
         float angle = day ? sky.sunAngle : sky.moonAngle;
         float up = Math.max(0, (float) Math.cos(angle));
         boolean open = sky.skyColor != null && sky.skybox == DimensionType.Skybox.OVERWORLD;
-        if (frame == null) frame = new MappableRingBuffer(() -> "Water frame", GpuBuffer.USAGE_UNIFORM | GpuBuffer.USAGE_MAP_WRITE, 176);
+        if (frame == null) frame = new MappableRingBuffer(() -> "Water frame", GpuBuffer.USAGE_UNIFORM | GpuBuffer.USAGE_MAP_WRITE, 192);
         frame.rotate();
         try (var mapped = frame.currentBuffer().map(false, true)) {
             ByteBuffer data = mapped.data().order(ByteOrder.nativeOrder());
@@ -330,6 +334,8 @@ final class WaterDraw {
             out.put(open ? sky.skyColor.x() : 0).put(open ? sky.skyColor.y() : 0).put(open ? sky.skyColor.z() : 0).put(open ? 1 : 0);
             out.put(fog.color.x).put(fog.color.y).put(fog.color.z).put(camera.fogType == FogType.WATER ? 1 : 0);
             out.put(fog.environmentalStart).put(fog.environmentalEnd).put(fog.renderDistanceStart).put(fog.renderDistanceEnd);
+            out.put(physicsbruhh.SeaWeather.strength(world,partial)).put(physicsbruhh.SeaWeather.time(world,partial))
+                    .put(WaterLab.flood==null ? 0 : 1).put(0);
         }
     }
 }

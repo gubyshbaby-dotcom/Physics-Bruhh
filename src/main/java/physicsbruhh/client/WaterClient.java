@@ -22,8 +22,9 @@ import physicsbruhh.sim.NativeSim;
 import physicsbruhh.sim.NativeWater;
 
 /** Client-only water. The server still owns block updates, swimming, buckets and flow. */
-final class WaterClient {
+public final class WaterClient {
     private WaterClient() {}
+    public static boolean renderingWater() { return active; }
 
     static volatile ClientLevel world;
     static volatile boolean active, broken;
@@ -130,7 +131,7 @@ final class WaterClient {
                 remap = false;
             }
             STREAMS.tick(level, eye, fast);
-            if (WAVES.columns() != 0) disturb(level);
+            if (WAVES.columns() != 0 || WaterPlants.tracked>0) disturb(level);
             SPRAY.tick(level, WAVES);
             WAVES.tick();
             WaterPlants.tick(rust);
@@ -163,7 +164,10 @@ final class WaterClient {
             WaterDraw.Section next = data.length == 0 ? null : new WaterDraw.Section(key, data);
             if (next != null) SECTIONS.put(key, next);
             int dx = (SectionPos.x(key) << 4) - WAVES.x(), dz = (SectionPos.z(key) << 4) - WAVES.z();
-            if (dx > -16 && dz > -16 && dx < WaterSurface.BLOCKS && dz < WaterSurface.BLOCKS) remap = true;
+            // Include arrivals intersecting the outer vegetation ring.
+            int margin = rust==null ? 0 : 16;
+            if (dx > -16-margin && dz > -16-margin && dx < WaterSurface.BLOCKS+margin
+                    && dz < WaterSurface.BLOCKS+margin) remap = true;
         }
     }
 
@@ -192,11 +196,17 @@ final class WaterClient {
         int count = 0;
         for (Entity e : level.entitiesForRendering()) {
             double x = e.getX(), y = e.getY(), z = e.getZ();
-            float surface = WAVES.level(x, z);
-            if (!Float.isFinite(surface) || e.isSpectator() || y > surface + 0.08) continue;
+            if (e.isSpectator()) continue;
             double dx = x - e.xo, dz = z - e.zo;
             float down = (float) (e.yo - y), speed = (float) Math.sqrt(dx * dx + dz * dz);
             if (speed > 3 || Math.abs(down) > 5) continue; // teleports
+            if (speed<=0.018f && down<=0.16f) continue;
+            if (e instanceof net.minecraft.client.player.AbstractClientPlayer player) {
+                if (PlayerShape.of(player).wake(dx,dz,down,speed) && ++count==32) break;
+                continue;
+            }
+            float surface = WaterPlants.level(x,z);
+            if (!Float.isFinite(surface) || y>surface+0.08) continue;
             float width = Math.min(e.getBbWidth(), 1.8f);
             if (down > 0.16f && e.yo >= surface && y < surface) {
                 float strength = Math.min(5, down * (2 + 3 * width));
@@ -237,7 +247,7 @@ final class WaterClient {
         if (Packs.active) return Component.translatable("commands.physicsbruhh.water.pack");
         if (broken || !WaterMesh.hooked || !WaterDraw.ready(true)) return Component.translatable("commands.physicsbruhh.water.unavailable");
         boolean light = choice.equals("fast") || !WaterDraw.ready(false);
-        var result = Component.translatable("commands.physicsbruhh.water.info", (choice.equals("compute") && !WaterCompute.unavailable() ? "Compute 256²" : light ? "fast" : "on") + (rust == null ? " / Java" : " / Rust"), WAVES.columns(), SPRAY.size,
+        var result = Component.translatable("commands.physicsbruhh.water.info", (choice.equals("compute") && !WaterCompute.unavailable() ? "Compute 256²" : light ? "fast" : "on") + (rust == null ? " / Java" : " / Rust"), WAVES.columns(), SPRAY.count(),
                 STREAMS.outlets(), STREAMS.particles(), WaterDraw.faces, String.format(Locale.ROOT, "%.2f", stepMs));
         if (rust != null) result.append(Component.literal(String.format(Locale.ROOT,
                 "  FLIP 3D%s · %d MAC · %.4f → %.4f", choice.equals("flip") ? "+" : "",

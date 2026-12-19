@@ -38,6 +38,7 @@ import static physicsbruhh.sim.NativeFlood.*;
 /** Operator-controlled world experiments. No client can submit a grid, hit or block position. */
 public final class WaterForces {
     private static final Map<ServerLevel, WaterForces> ACTIVE = new IdentityHashMap<>();
+    static boolean running(ServerLevel level) { return ACTIVE.containsKey(level); }
     private static final int WALL = 16, MAX_CHANGES = 96, MAX_BREAKS = 8;
     private static final int[] NEIGHBORS = {-SIZE, -1, 1, SIZE};
 

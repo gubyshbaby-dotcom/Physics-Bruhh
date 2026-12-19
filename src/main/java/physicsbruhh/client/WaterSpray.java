@@ -1,6 +1,8 @@
 package physicsbruhh.client;
 
 import java.nio.FloatBuffer;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.Random;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
@@ -8,7 +10,7 @@ import physicsbruhh.sim.WaterSurface;
 
 /** A bounded pool of ballistic drops. Each can excite a smaller wave when it lands. */
 final class WaterSpray {
-    static final int LIMIT = 384;
+    static final int LIMIT = 768;
     private static final class Drop {
         double x, y, z;
         float vx, vy, vz, radius;
@@ -17,9 +19,20 @@ final class WaterSpray {
     private final Drop[] drops = new Drop[LIMIT];
     private final Random random = new Random();
     private final BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-    int size;
+    private static final int AIR=1024;
+    private final ByteBuffer markers=ByteBuffer.allocateDirect(AIR*24).order(ByteOrder.nativeOrder());
+    private final FloatBuffer positions=markers.asFloatBuffer();
+    int size, airborne;
+    private int ox, oy, oz;
+    int count() {return size+airborne;}
+    static final int CAPACITY=LIMIT+AIR;
 
-    void clear() { size = 0; }
+    void capture(physicsbruhh.sim.NativeWater rust, BlockPos eye) {
+        airborne=rust.spray(markers);
+        ox=eye.getX(); oy=eye.getY(); oz=eye.getZ();
+    }
+
+    void clear() { airborne = size = 0; }
 
     void splash(double x, float y, double z, float width, float force) {
         int n = Math.min(LIMIT - size, 4 + (int) (6 * force));
@@ -35,13 +48,13 @@ final class WaterSpray {
             d.vx = u * speed;
             d.vz = v * speed;
             d.vy = (0.085f + 0.042f * force) * (0.5f + 0.75f * random.nextFloat());
-            d.radius = 0.014f + 0.034f * random.nextFloat();
+            d.radius = 0.006f + 0.015f * random.nextFloat();
             d.age = 0;
         }
     }
 
     void breaker(double x, double y, double z, float dx, float dz, float speed) {
-        for (int i = 0; i < 10 && size < LIMIT; i++) {
+        for (int i = 0; i < 19 && size < LIMIT; i++) {
             if (drops[size] == null) drops[size] = new Drop();
             Drop d = drops[size++];
             float along = speed * (0.036f + 0.026f*random.nextFloat());
@@ -52,7 +65,7 @@ final class WaterSpray {
             d.vx = along*dx - sideways*dz;
             d.vz = along*dz + sideways*dx;
             d.vy = 0.04f + 0.26f*random.nextFloat();
-            d.radius = 0.009f + 0.029f*random.nextFloat();
+            d.radius = 0.0035f + 0.011f*random.nextFloat();
             d.age = 0;
         }
     }
@@ -74,6 +87,13 @@ final class WaterSpray {
 
     void write(FloatBuffer out, BlockPos eye, float partial) {
         out.put(eye.getX() >> 4).put(eye.getY() >> 4).put(eye.getZ() >> 4).put(0);
+        for (int i=0;i<airborne*6;i+=6) {
+            float vx=positions.get(i+3)*0.05f,vy=positions.get(i+4)*0.05f,vz=positions.get(i+5)*0.05f;
+            out.put(-1).put(vx).put(vy).put(vz);
+            out.put(ox-(eye.getX() & ~15)+positions.get(i)+(partial-1)*vx)
+               .put(oy-(eye.getY() & ~15)+positions.get(i+1)+(partial-1)*vy)
+               .put(oz-(eye.getZ() & ~15)+positions.get(i+2)+(partial-1)*vz).put(0.007f+0.001f*(i%11));
+        }
         for (int i = 0; i < size; i++) {
             Drop d = drops[i];
             out.put(-1).put(d.vx).put(d.vy).put(d.vz);

@@ -10,6 +10,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
@@ -73,11 +74,13 @@ public final class WaterSource extends Entity {
             bounds = bounds.minmax(new AABB(path[n - 1], end));
             if (hit.getType() != HitResult.Type.MISS || t >= tickCount * 0.05) break;
         }
-        for (Entity e : level.getEntities(this, bounds.inflate(0.25),
+        for (Entity e : level.getEntities(this, bounds.inflate(1.0),
                 other -> (other instanceof LivingEntity || other instanceof ItemEntity) && other.isAlive() && !other.isSpectator())) {
-            AABB box = e.getBoundingBox().inflate(0.22);
+            PlayerJetHit pose = e instanceof Player player ? new PlayerJetHit(player) : null;
+            AABB box = e.getBoundingBox().inflate(pose==null ? 0.22 : 1.0);
             for (int i = 1; i <= n; i++) {
                 if (!box.contains(path[i - 1]) && box.clip(path[i - 1], path[i]).isEmpty()) continue;
+                if (pose!=null && !pose.intersects(path[i-1],path[i])) continue;
                 if (e.isOnFire()) e.extinguishFire();
                 if (e instanceof ItemEntity || e.isPushable()) {
                     Vec3 impulse = path[i].subtract(path[i - 1]).scale(0.5).subtract(e.getDeltaMovement());

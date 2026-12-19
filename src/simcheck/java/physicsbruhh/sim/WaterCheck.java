@@ -30,6 +30,8 @@ final class WaterCheck {
         scenarios(new WaterSurface());
         if (!NativeSim.available()) return;
         flood();
+        drain();
+        storm();
         try (NativeWater rust = new NativeWater()) {
             System.out.println("Rust surface and free streams:");
             WaterSurface s = new WaterSurface();
@@ -38,6 +40,38 @@ final class WaterCheck {
             JetCheck.nativeJets(rust);
             plants(rust);
         }
+    }
+
+    private static void drain() {
+        var grid=new NativeDrain();
+        int centre=NativeDrain.CENTRE;
+        grid.depth(centre,2);
+        grid.depth(centre-1,4);
+        grid.depth(centre-3,10);
+        int donor=grid.plan(0);
+        SimCheck.check("a dry sill isolates the other reservoir", donor==centre-1
+                && grid.parent(donor)==centre && !grid.ready(), "");
+        for (int i=0;i<3;i++) grid.plan(0);
+        SimCheck.check("fractional discharge accumulates to one source", grid.ready(), "");
+        grid.debit();
+        for (int i=0;i<12;i++) grid.plan(4);
+        SimCheck.check("equal heads stop discharge", !grid.ready(), "");
+        grid.bed(centre-1,2);
+        SimCheck.check("a raised shelf disconnects when the water falls below its lip", grid.plan(0)==centre, "");
+        grid.depth(centre,0);
+        SimCheck.check("a closed inlet stops draining", grid.plan(0)<0, "");
+    }
+
+    private static void storm() {
+        var hull=ByteBuffer.allocateDirect(28).order(java.nio.ByteOrder.nativeOrder());
+        float calm=0,rough=0;
+        for (int wind=0;wind<2;wind++) for (int i=0;i<128;i++) {
+            hull.asFloatBuffer().put(new float[]{11,4,i*0.17f,0.42f,1,0,wind});
+            if (!NativeWater.hull(hull)) throw new AssertionError("boat sampling");
+            float h=hull.getFloat(0);
+            if (wind==0) calm+=h*h; else rough+=h*h;
+        }
+        SimCheck.check("ocean hull rides higher waves in a storm", rough>calm*5 && calm>0, "");
     }
 
     private static void plants(NativeWater rust) {
@@ -60,6 +94,16 @@ final class WaterCheck {
         try { rust.plants(in,1,0,in.duplicate()); }
         catch (IllegalStateException expected) { rejected = true; }
         SimCheck.check("plant buffers cannot overlap", rejected, "");
+
+        var map=ByteBuffer.allocateDirect(64*64*12).order(java.nio.ByteOrder.nativeOrder());
+        for (int i=0;i<64*64;i++) map.putFloat(7.9f).putFloat(1).putFloat(0);
+        rust.fringe(map.clear());
+        in.asFloatBuffer().put(new float[]{-12,16,7.9f,2,0.34f,240,3968,0,
+                                            40,16,7.9f,2,0.31f,240,3968,0});
+        for (int i=0;i<40;i++) n=rust.plants(in,2,0,out);
+        float a=out.getFloat(16),b=out.getFloat(80);
+        SimCheck.check("rafts on both sides of the fine grid follow the outer current",
+                n==2 && out.getFloat(12)==0 && Math.min(a,b)>-10 && Math.max(a,b)>42, "");
     }
 
     private static void flood() {

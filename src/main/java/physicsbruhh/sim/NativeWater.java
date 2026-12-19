@@ -69,6 +69,9 @@ public final class NativeWater implements AutoCloseable {
         out.clear().put(pixels.clear()).flip();
     }
 
+    public void fringe(ByteBuffer map) { check(nFringe(handle,map)); }
+    private static native int nFringe(long h, ByteBuffer map);
+
     /** Plant seeds and forces are each two vec4s. Output contains a header
      * followed by four vec4s per rendered layer. Rust validates the bounds. */
     public int plants(ByteBuffer in, int seeds, int fields, ByteBuffer out) {
@@ -76,6 +79,9 @@ public final class NativeWater implements AutoCloseable {
             throw new IllegalArgumentException("Expected separate direct plant buffers");
         return check(nPlants(handle,in,seeds,fields,out));
     }
+
+    public int spray(ByteBuffer data) { return check(nSpray(handle,data)); }
+    private static native int nSpray(long h,ByteBuffer data);
 
     public int particles() { return particles; }
 
@@ -85,7 +91,8 @@ public final class NativeWater implements AutoCloseable {
     }
 
     public interface Terrain {
-        /** -1 solid, -2 pool, 0 air, or a positive offset to a count followed by local AABBs. */
+        /** -1 solid, -2 pool, 0 air, or a positive offset to a count followed by local AABBs.
+         * A negative count prefixes that list with background code and oriented player boxes. */
         int sample(int x, int y, int z, FloatBuffer boxes);
     }
 
@@ -122,6 +129,12 @@ public final class NativeWater implements AutoCloseable {
         if (handle != 0) { nDestroy(handle); handle = 0; }
     }
 
+    /** Seven floats in (x,z,seconds,yaw,exposure,silt,wind). Five out
+     * (height,pitch,roll and the two horizontal pressure components). */
+    public static boolean hull(ByteBuffer data) {
+        return data.isDirect() && !data.isReadOnly() && data.capacity()>=28 && nHull(data)==0;
+    }
+    private static native int nHull(ByteBuffer data);
     private static native long nCreate();
     private static native void nDestroy(long h);
     private static native int nMap(long h, int x, int z, ByteBuffer map);

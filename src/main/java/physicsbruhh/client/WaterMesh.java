@@ -116,8 +116,8 @@ final class WaterMesh implements FluidRenderer.Output, VertexConsumer {
         for (Direction side : Direction.Plane.HORIZONTAL) {
             if (region.getBlockState(pos.relative(side)).isSolidRender()) { bank = true; break; }
         }
-        int blades = bank && pick < 0.58f ? 3 : 0;
-        boolean raft = blades==0 && pick > (bank ? 0.79f : 0.16f);
+        int blades = bank && pick < 0.76f ? 3 : 0;
+        boolean raft = blades==0 && pick > (bank ? 0.81f : 0.078f);
         // Rafts collect in irregular patches. Interpolate coarse world noise
         // across chunk boundaries, with a second seed for individual gaps.
         if (raft) {
@@ -126,7 +126,7 @@ final class WaterMesh implements FluidRenderer.Output, VertexConsumer {
             float a = density(x,z)*(1-u) + density(x+1,z)*u;
             float b = density(x,z+1)*(1-u) + density(x+1,z+1)*u;
             float patch = a*(1-v)+b*v;
-            if (pick > (bank ? 0.82f+0.16f*patch : 0.16f+0.69f*patch)) return;
+            if (pick > (bank ? 0.84f+0.24f*patch : 0.08f+1.55f*patch)) return;
         }
         // Some pads carry a cup of petals. The two flower layers share the
         // seed of the pad so that current, tilt and phase coincide.

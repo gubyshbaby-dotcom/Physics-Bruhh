@@ -1,10 +1,12 @@
 //! Water uses the same native library as goo and gas. No callbacks into the
 //! game while the solvers run. The Java owner confines a handle to one thread.
+mod drain;
 mod flip;
 mod flood;
 mod jets;
 mod mesh;
 mod plants;
+mod sea;
 mod waves;
 use jni::objects::{JByteBuffer, JClass};
 use jni::sys::{jboolean, jint, jlong};
@@ -211,6 +213,31 @@ pub extern "system" fn Java_physicsbruhh_sim_NativeWater_nVolume(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_physicsbruhh_sim_NativeWater_nSpray(
+    env: JNIEnv,
+    _: JClass,
+    h: jlong,
+    out: JByteBuffer,
+) -> jint {
+    guard(|| unsafe { Some(world(h)?.jets.as_ref()?.spray(floats(&env, &out)?) as jint) })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_physicsbruhh_sim_NativeWater_nFringe(
+    env: JNIEnv,
+    _: JClass,
+    h: jlong,
+    input: JByteBuffer,
+) -> jint {
+    guard(|| unsafe {
+        world(h)?
+            .waves
+            .fringe(floats(&env, &input)?.get(..64 * 64 * 3)?);
+        Some(0)
+    })
+}
+
+#[no_mangle]
 pub extern "system" fn Java_physicsbruhh_sim_NativeWater_nPlants(
     env: JNIEnv,
     _: JClass,
@@ -221,7 +248,7 @@ pub extern "system" fn Java_physicsbruhh_sim_NativeWater_nPlants(
     output: JByteBuffer,
 ) -> jint {
     guard(|| unsafe {
-        if !(0..=1024).contains(&seeds) || !(0..=24).contains(&fields) {
+        if !(0..=4096).contains(&seeds) || !(0..=24).contains(&fields) {
             return None;
         }
         let w = world(h)?;
@@ -240,8 +267,8 @@ pub extern "system" fn Java_physicsbruhh_sim_NativeWater_nPlants(
         }
         let (sprouts, forces) = data.split_at(seeds as usize * 8);
         if sprouts.chunks_exact(8).any(|s| {
-            !(0.0..32.).contains(&s[0])
-                || !(0.0..32.).contains(&s[1])
+            !(-16.0..48.).contains(&s[0])
+                || !(-16.0..48.).contains(&s[1])
                 || !(0.0..=2.).contains(&s[3])
                 || !(0.0..1.).contains(&s[4])
         }) || forces

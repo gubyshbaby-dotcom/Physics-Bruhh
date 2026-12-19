@@ -148,10 +148,11 @@ vec3 marshPlant(vec2 q, float seed, bool reed) {
     vec3 base=mix(vec3(0.19,0.31,0.105),vec3(0.39,0.51,0.16),variation);
     if (reed) {
         float y=q.y*0.5+0.5;
-        float blade=floor(4.0*(q.x+1.0));
+        float lateral=q.x+0.46*y*y*(0.72+0.28*sin(seed*15.0));
+        float blade=floor(6.0*(lateral+1.0));
         float r=hash(vec2(blade,seed));
         float t=y/(0.48+0.52*r);
-        float across=fract(4.0*(q.x+1.0))-0.5 + (r-0.5)*t*t;
+        float across=fract(6.0*(lateral+1.0))-0.5 + (r-0.5)*0.63*t*t;
         if (t>1.0 || abs(across)>0.21*(1.0-t*t)+0.01) discard;
         return mix(vec3(0.105,0.155,0.07),base*1.45,t)*(0.8+0.25*r+0.14*sign(across));
     }
@@ -192,7 +193,9 @@ void main() {
             vec2 q=disc+current.x*57.0;
             vec3 cluster=ripple(3.0*q,256.0);
             float edge=length(disc*vec2(0.92,1.17))+0.79*(cluster.x-0.5);
-            vec2 cell=q*(8.0+4.0*current.x)+0.65*cluster.yz;
+            vec2 cell=q*(21.0+6.0*current.x)+0.91*cluster.yz;
+            float carpet=ripple(q*6.0+cluster.yz*0.36,512.0).x;
+            float coverage=1.0-smoothstep(0.51,0.99,edge+0.32*(carpet-0.5));
             // Search the closest four jittered centres. Leaves can straddle
             // cell edges, so a moving raft has neither clipped tips nor rows.
             if (edge>1.0) discard;
@@ -205,13 +208,14 @@ void main() {
                 vec2 local=cell-id-0.5-0.84*jitter;
                 local.y+=0.7*local.x*jitter.x;
                 local.y*=1.24;
-                float r=0.24+0.29*hue;
+                float r=0.26+0.28*hue+0.32*coverage;
                 float d=dot(local,local)/(r*r);
                 if (d<best) { best=d; s=hue; }
             }
-            if (best>=1.0 || edge>0.71+0.28*s) discard;
-            leaf=mix(vec3(0.155,0.25,0.07),vec3(0.44,0.54,0.17),s);
-            leaf*=(0.80+0.28*cluster.x)*(1.08-0.17*best);
+            if (edge>0.65+0.32*s || (best>=1.0 && coverage<0.7)) discard;
+            float pigment=0.25*s+0.42*cluster.x+0.33*carpet;
+            leaf=mix(vec3(0.20,0.34,0.105),vec3(0.78,0.85,0.46),pigment);
+            leaf*=1.08-0.19*best;
         } else leaf=marshPlant(disc,current.y,current.z>7.5);
         leaf*=exp(-habitat.w*vec3(3.2,1.8,1.4));
         fragColor=vec4(mix(leaf*light,Mist.rgb,fog),1.0);
@@ -285,7 +289,7 @@ void main() {
                 cap = mix(cap, next, abs(2.0 * phase - 1.0));
             }
             vec3 detail = ripple(p * 11.0 + vec2(0.71, -1.2) * time, 11264.0);
-            float roughness = (0.25 + 0.75 * sky) * (1.0 - 0.65 * sediment) + 0.4 * sea;
+            float roughness = (0.25 + 0.75 * sky + 0.8*Weather.x*sky*sea) * (1.0 - 0.65 * sediment) + 0.4 * sea;
             float resolved = 1.0-smoothstep(0.018,0.085,footprint);
             slope += fine * max(roughness, motion) * (0.052 * cap.yz + 0.032 * detail.yz * resolved);
             // Whitecaps occur on steep crests. A fast current or the foot of a fall entrains air.
@@ -293,23 +297,28 @@ void main() {
                 // Cross chop breaks up the reflected sky on a steep face.
                 slope += fine*steepness*(0.079*cap.yz+0.048*detail.yz*resolved);
             }
-            float crest = smoothstep(0.14,0.27,wind.x)*sea*sky;
+            float crest = smoothstep(0.14+0.20*Weather.x,0.27+0.55*Weather.x,wind.x)*sea*sky;
             shoreEnergy = fine*sky*max(sea*(0.39+0.45*cap.x+0.30*crest),min(1.0,motion+foam));
             float aeration = motion*(0.10+0.60*steepness)+0.28*sqrt(habitat.w);
             float froth = min(1.0,0.93*foam+fine*(0.82*crest+aeration));
+            // On a steep face use world height as the third noise coordinate.
+            // Avoid the binary grid mask, integer column levels and slope-
+            // dependent UV shifts, all of which leave parallel white lines.
+            vec2 tide = p+vec2(-0.15,0.08)*time+0.07*cap.yz;
             if (disc.x>0.5) {
-                float breaker=smoothstep(1.5,5.5,disc.y);
-                froth=min(1.0,0.68*froth+0.32*breaker);
+                float y=rel.y+float(EyeBlock.y);
+                vec2 flow=normal.xz;
+                vec2 sheet=p+vec2(0.53,-0.79)*(y+1.5*time);
+                vec3 pocket=ripple(sheet*0.56+0.24*cap.yz,573.44);
+                float churn=smoothstep(0.03,0.55,length(flow));
+                float crestZone=smoothstep(0.35,4.0,disc.y+1.55*(pocket.x-0.5));
+                float waveEnergy=0.36*churn+0.27*crestZone;
+                froth=fine*clamp(waveEnergy*(0.52+0.87*pocket.x)+0.13*crest+0.08*foam,0.0,0.86);
+                tide+=vec2(0.53,-0.79)*y+0.31*pocket.yz;
+                shoreEnergy*=0.35;
             }
             foam=0.0;
             if (froth>0.025) {
-                vec2 tide = p+vec2(-0.15,0.08)*time+0.07*cap.yz;
-                if (disc.x>0.5) {
-                    // Carry foam down a steep face without stretching its
-                    // bubbles to the height of the whole breaking wave.
-                    tide-=0.64*normal.xz*(disc.y+0.24*sin(2.4*time));
-                    tide+=vec2(0.18,-0.11)*disc.y;
-                }
                 float air=ripple(tide*1.6+0.28*cap.yz,1638.4).x;
                 vec2 drift = 0.11*cap.yz+0.036*detail.yz;
                 vec3 patchNoise=ripple(tide*3.7+drift+0.20*cap.yz,3788.8);

@@ -24,6 +24,8 @@ import physicsbruhh.sim.WaterSurface;
 /** Couples nearby free streams to the terrain and the shallow-water grid. */
 final class WaterStreams implements WaterJet.World, NativeWater.Terrain {
     private record Outlet(double x, double y, double z, float vx, float vy, float vz) {}
+    private final ArrayList<PlayerShape.Part> actors = new ArrayList<>();
+    private final LongOpenHashSet actorCells = new LongOpenHashSet();
     private final ArrayList<Outlet> natural = new ArrayList<>();
     private final ArrayList<WaterSource> sources = new ArrayList<>();
     private final ArrayList<WaterDraw.Section> nearby = new ArrayList<>();
@@ -55,6 +57,8 @@ final class WaterStreams implements WaterJet.World, NativeWater.Terrain {
         mesh = null;
         level = null;
         nozzles = 0;
+        actors.clear();
+        actorCells.clear();
         collision.clear();
         colours.clear();
         flow.clear();
@@ -66,6 +70,7 @@ final class WaterStreams implements WaterJet.World, NativeWater.Terrain {
     }
 
     void begin(ClientLevel level) {
+        WaterPlants.restore();
         this.level = level;
         for (var s : nearby) s.restore();
         nearby.clear();
@@ -186,7 +191,10 @@ final class WaterStreams implements WaterJet.World, NativeWater.Terrain {
 
     void tick(ClientLevel level, BlockPos eye, boolean fast) {
         this.level = level;
+        actors.clear();
+        actorCells.clear();
         collision.clear();
+        WaterClient.SPRAY.airborne=0;
         spray = hits = 0;
         lastCell = Long.MIN_VALUE;
         if (WaterClient.ticks % 20 == 1) {
@@ -207,6 +215,19 @@ final class WaterStreams implements WaterJet.World, NativeWater.Terrain {
         int total = nozzles + natural.size() + local;
         int amount = Math.min(fast ? 4 : 6, 16 / Math.max(1, total));
         if (total == 0 && particles() == 0) { mesh = null; return; }
+        for (var player: level.players()) {
+            if (player.isAlive() && !player.isSpectator() && player.blockPosition().closerThan(eye,24))
+                PlayerShape.of(player).collect(actors);
+        }
+        // Reject distant terrain queries in one lookup, including on
+        // servers with several players around a single jet.
+        for (var part:actors) {
+            var b=part.bounds();
+            for (int i=(int)Math.floor(b.minX);i<b.maxX;i++)
+                for (int j=(int)Math.floor(b.minY);j<b.maxY;j++)
+                    for (int k=(int)Math.floor(b.minZ);k<b.maxZ;k++)
+                        actorCells.add(BlockPos.asLong(i,j,k));
+        }
         if (mesh == null) mesh = new JetMesh();
         int x = eye.getX(), y = eye.getY(), z = eye.getZ();
         NativeWater rust = WaterClient.rust;
@@ -229,6 +250,7 @@ final class WaterStreams implements WaterJet.World, NativeWater.Terrain {
         if (rust != null) {
             rust.retain = WaterClient.choice.equals("flip");
             rust.jets(x, y, z, amount, fast, this, this, mesh);
+            if (WaterLab.flood!=null) WaterClient.SPRAY.capture(rust,eye);
         }
         else simulation.mesh(mesh, x, y, z, fast);
     }
@@ -236,9 +258,29 @@ final class WaterStreams implements WaterJet.World, NativeWater.Terrain {
     @Override public int sample(int x, int y, int z, FloatBuffer boxes) {
         pos.set(x, y, z);
         var state = level.getBlockState(pos);
-        if (state.is(Blocks.WATER) && !hidden.contains(pos.asLong())
-                && (state.getFluidState().isSource() || WaterLab.flood != null && WaterLab.flood.contains(pos))) return -2;
+        boolean pool=state.is(Blocks.WATER) && !hidden.contains(pos.asLong())
+                && (state.getFluidState().isSource() || WaterLab.flood != null && WaterLab.flood.contains(pos));
         var shape = state.getCollisionShape(level, pos);
+        if (shape!=Shapes.block() && actorCells.contains(pos.asLong())) {
+            int start=boxes.position(), count=0;
+            for (int i=0;i<actors.size();i++) {
+                var part=actors.get(i);
+                if (!part.bounds().intersects(x,y,z,x+1,y+1,z+1)) continue;
+                if (boxes.remaining()<15) { boxes.position(start); return -1; }
+                if (count++==0) boxes.put(0).put(pool ? -2 : 0);
+                part.write(boxes,x,y,z);
+            }
+            if (count>0) {
+                boxes.put(start,-count);
+                var solid=shape.toAabbs();
+                if (boxes.remaining()<1+6*solid.size()) { boxes.position(start); return -1; }
+                boxes.put(solid.size());
+                for (var b:solid) boxes.put((float)b.minX).put((float)b.minY).put((float)b.minZ)
+                        .put((float)b.maxX).put((float)b.maxY).put((float)b.maxZ);
+                return start;
+            }
+        }
+        if (pool) return -2;
         if (shape.isEmpty()) return 0;
         if (shape == Shapes.block()) return -1;
         var bounds = shape.toAabbs();
@@ -253,6 +295,8 @@ final class WaterStreams implements WaterJet.World, NativeWater.Terrain {
     @Override public boolean solid(double x, double y, double z) {
         pos.set(x, y, z);
         long key = pos.asLong();
+        if (actorCells.contains(key))
+            for (int i=0;i<actors.size();i++) if (actors.get(i).contains(x,y,z)) return true;
         if (key != lastCell) {
             lastShape = collision.get(key);
             if (lastShape == null) {

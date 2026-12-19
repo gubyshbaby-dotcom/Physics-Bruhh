@@ -36,15 +36,20 @@ void vegetation(vec2 st, vec3 centre, int species, float tag, float angle,
     vec2 offset=rotation*local*radius;
     float above=0.014+0.016*dot(local,local);
     if (species==1) {
-        float length=0.48+0.46*fract(seed*137.1);
+        float length=0.60+0.86*fract(seed*137.1);
+        // Long blades lean over the water. Vary curvature per fan and
+        // keep the root fixed while the exposed tip bends in a gust.
+        float arch=0.19+0.54*fract(seed*93.7+layer*0.37);
+        float curve=st.y*st.y*arch;
         vec2 down=vec2(-sin(angle),cos(angle));
-        offset=axis*local.x*mix(0.36,0.19,fallen);
+        offset=axis*local.x*mix(0.50,0.21,fallen);
         offset+=length*st.y*mix(0.50*st.y*bend,down,fallen);
-        offset.x+=0.085*st.y*st.y*sin(a+Offset.w*1.6)*(1.0-fallen);
-        above=mix(st.y*length-0.07,0.033+0.025*st.y,fallen);
+        offset+=(1.0-fallen)*curve*length*(vec2(-axis.y,axis.x)
+                  +vec2(0.13+0.2*Weather.x,0.07)*sin(a+Offset.w*1.6));
+        above=mix((st.y-0.53*curve*st.y)*length-0.07,0.033+0.025*st.y,fallen);
     } else if (species==2) {
-        offset=rotation*local*(0.25+0.45*seed);
-        above=0.012;
+        offset=rotation*local*(0.64+0.51*seed);
+        above=0.011+0.004*seed;
     } else if (layer>0.0) {
         float scale=layer<1.5 ? 0.46 : 0.31;
         offset=rotation*(scale*local-vec2(0.13,0.07))*radius;
@@ -55,6 +60,7 @@ void vegetation(vec2 st, vec3 centre, int species, float tag, float angle,
     vec2 uv=(leaf.xz-Grid.xz)/float(EyeBlock.w);
     float wave=Grid.w<0.0 ? 0.0 : gridBlend(leaf,uv)*heightOf(texture(WaterWaves,uv));
     float fade=1.0-smoothstep(12.0,17.0,length(leaf+Offset.xyz));
+    if (Weather.z>0.5) wave=0.15*tanh(wave);
     leaf.y+=fade*(wave+swell(worldPhase(leaf),profile).x*Sky.a);
 #endif
     leaf.y+=above-depth;
@@ -77,6 +83,9 @@ void main() {
 #endif
     vec4 root = texelFetch(WaterMesh, 0);
     if (root.w < 0.0) {
+#ifndef WATER_CUT
+        face+=int(root.y);
+#endif
         int begin=1+4*face;
         vec4 pt=texelFetch(WaterMesh,begin);
         vec4 pose=texelFetch(WaterMesh,begin+1);
