@@ -301,18 +301,42 @@ blocks or permanently fills a dry room.
 
 Water absorbs light with depth. Warm seas have clear turquoise shallows and sun patterns on
 the bottom, cold oceans have a deeper blue and swamps have suspended silt and much less swell.
-The properties blend at biome boundaries. Four wind waves combine with local disturbances
-from rain, moving boats, swimmers and falling objects. Steep crests and impacts trap air, and
-the current carries foam away as it fades. Bubble films fade into a softer foam at a distance.
+The properties blend at biome boundaries. Four long waves and three shorter crossing waves
+combine with local disturbances from rain, moving boats, swimmers and falling objects. The
+surface normal follows the same wave phases as the geometry. Small ripples fade at a distance
+to limit shimmer. Sunlight forms a path of glints on rough water (GGX with Smith masking)
+and shines through steep crests. Reflections soften with distance. On the full setting,
+depth intersections with the bank collect broken lines of foam.
 
-Swamps and mangrove swamps have floating patches of duckweed, lily pads with occasional
-flowers and reeds near solid banks. The plants react to surface displacement and currents.
-Their positions are seeded by world coordinates, so rebuilding a chunk keeps the same plants.
-They are client scenery and leave vanilla lily pads, collisions and block drops alone.
-
-| Warm ocean | Swamp with floating plants |
+| Warm ocean | Low sun over the same beach |
 | --- | --- |
-| ![Clear water with sunlight on the sand](docs/water/warm-ocean.png) | ![Duckweed, flowering lily pads and shoreline reeds](docs/water/swamp.png) |
+| ![Clear water with sunlight on the sand](docs/water/warm-ocean.png) | ![Sunlight reflected in wind-driven ripples](docs/water/low-sun.png) |
+
+### Floating plants
+
+Swamps and mangrove swamps have duckweed rafts, flowering lily pads and shoreline reeds.
+Duckweed drifts freely. A lily stem bends in a weak current and tears under sustained drag.
+Reeds resist more force and lie flat when uprooted. Rafts slide along banks, and a whirlpool
+spins them inward and pulls them below the surface. Boats, swimmers and jets push plants aside.
+
+To try this, face a patch of duckweed, open the water sandbox and place a whirlpool in the
+patch. Reverse its rotation to see the leaves turn the other way. A wave in Preview can also
+tear stems. In World mode, the surge can flood land and destroy blocks. Use a test world for
+that mode. `/waterlook info` reports cumulative uprootings and submersions for the current
+client simulation.
+
+| Quiet swamp | Whirlpool in the same pool |
+| --- | --- |
+| ![Duckweed, flowering lily pads and shoreline reeds](docs/water/swamp.png) | ![Rafts and torn stems spiralling into the vortex](docs/water/plant-vortex.webp) |
+
+Rust tracks the mod's plants in a moving 32 × 32 block patch. Each clump has a position,
+velocity, rotation and root strength. Its original block identifies it across chunk mesh
+rebuilds. The solver samples the local current and jet impacts. It estimates wave transport
+from the launch depth in Preview and from inundation height and direction in World mode.
+The vortex uses the compute shader's radial profile. These estimates avoid GPU readback.
+Outside the patch or without Rust, plants use their seeded positions. Plant movement is local
+to the client and resets when the area leaves the cache. It does not move vanilla lily pad
+blocks or create drops.
 
 ### Performance and limits
 
