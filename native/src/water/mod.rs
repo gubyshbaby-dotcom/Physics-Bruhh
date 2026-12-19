@@ -170,3 +170,58 @@ pub extern "system" fn Java_physicsbruhh_sim_NativeWater_nJets(
         Some(j.len() as jint)
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn translating_a_pool_preserves_its_wave_and_foam() {
+        let mut waves = waves::Waves::default();
+        let mut map = vec![0.0; 3072];
+        map[..1024].fill(63.9);
+        waves.map([-16, -16], &map);
+        waves.tick(&[16.0, 16.0, 1.0, -5.0]);
+        let mut rgba = vec![0; 65536];
+        waves.write(64, &mut rgba);
+        let before = rgba[4 * (64 * 128 + 64)..][..4].to_vec();
+        assert!(before[1] < 128 && before[2] > 0);
+        waves.map([-12, -20], &map);
+        waves.write(64, &mut rgba);
+        assert_eq!(&rgba[4 * (80 * 128 + 48)..][..4], before.as_slice());
+        waves.map([-12, 24], &map);
+        waves.write(64, &mut rgba);
+        assert!(rgba.chunks_exact(4).all(|p| p[1] == 128 && p[2] == 0));
+    }
+    #[test]
+    fn colliding_jets_share_momentum_and_drain() {
+        let mut jets = jets::Jets::default();
+        let mut map = vec![0.0; 65536];
+        let sources = [-2.0, 2.0, 0.0, 6.0, 1.0, 0.0, 2.0, 2.0, 0.0, -6.0, 1.0, 0.0];
+        let mut hits = 0;
+        for tick in 0..180 {
+            let input = if tick < 70 { &sources[..] } else { &[] };
+            let n = jets.prepare([0; 3], input, &mut map);
+            for k in &mut map[..n] {
+                *k = if ((*k as i32 >> 6) & 63) < 32 {
+                    -2.0
+                } else {
+                    0.0
+                };
+            }
+            jets.tick(input, 6, &map, false);
+            if tick == 60 {
+                assert!(jets.mesh.faces.len() > 400);
+                assert!(jets.mesh.points.iter().flatten().all(|v| v.is_finite()));
+                assert!(jets
+                    .mesh
+                    .points
+                    .iter()
+                    .any(|p| p[0].abs() < 0.3 && p[1] > 1.0));
+            }
+            hits += jets.impacts.len();
+        }
+        assert!(hits > 200);
+        assert_eq!(jets.len(), 0);
+        assert!(jets.mesh.faces.is_empty());
+    }
+}

@@ -32,7 +32,7 @@ final class GasComputeVulkan extends GasCompute {
         try {
             // (a few slots: the numbers of a step the graphics card has not got to yet are not overwritten by the next)
             uniforms = compute.uniforms(GasBox.GRID_FLOATS * 4, 8);
-            build(read, "#version 450");
+            if (box != null) build(read, "#version 450");
         } catch (Throwable t) {
             compute.close();
             throw t;

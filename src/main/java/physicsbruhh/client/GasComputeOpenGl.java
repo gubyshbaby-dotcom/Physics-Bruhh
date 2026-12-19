@@ -60,7 +60,7 @@ final class GasComputeOpenGl extends GasCompute {
         linearSampler = sampler(GL_LINEAR);
         nearestSampler = sampler(GL_NEAREST);
         try {
-            build(read, "#version 430 core");
+            if (box != null) build(read, "#version 430 core");
         } catch (Throwable t) {
             close();
             throw t;

@@ -15,6 +15,7 @@ import java.lang.reflect.Field;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.IntBuffer;
+import java.util.function.Supplier;
 import java.nio.charset.StandardCharsets;
 import org.lwjgl.opengl.GL45C;
 import org.lwjgl.system.MemoryStack;
@@ -77,7 +78,7 @@ final class GasComputeHost {
     }
 
     /** The text of a shader file of the mod ("core/gas_spin.fsh", "include/gas.glsl"). */
-    private static String shader(String name) {
+    static String shader(String name) {
         try (InputStream in = PhysicsBruhh.class.getResourceAsStream("/assets/" + PhysicsBruhh.MODID + "/shaders/" + name)) {
             if (in == null) throw new IllegalStateException("the shader " + name + " is not in the mod");
             return new String(in.readAllBytes(), StandardCharsets.UTF_8);
@@ -159,14 +160,34 @@ final class GasComputeHost {
         } else {
             for (int i = 0; i < 3; i++) { h[i] = Math.min(h[i], part[i]); h[i + 3] = Math.max(h[i + 3], part[i + 3]); }
         }
-        if (vulkan) OnVulkan.step((GasComputeVulkan) gas, encoder, grid, map, part, shown, empty, rectangles, count);
-        else OnOpenGl.step((GasComputeOpenGl) gas, grid, map, part, shown, empty, rectangles, count);
+        dispatch(gas, encoder, () -> {
+            gas.step(grid, map, part);
+            return gas.gas();
+        }, shown, empty, rectangles, count);
+    }
+
+    /** Share the game's queue, bindings and deferred destruction with the surface solver.
+     * Without a gas volume the backends allocate only command and uniform resources. */
+    static GasCompute forWater() throws ReflectiveOperationException {
+        Object device = backend();
+        if (device.getClass().getName().endsWith(".VulkanDevice")) return OnVulkan.create(null, device);
+        return new GasComputeOpenGl(null, GasComputeHost::shader);
+    }
+
+    static void dispatch(GasCompute engine, CommandEncoder encoder, Supplier<Object> advance,
+                         GpuTexture shown, boolean empty, int[] rectangles, int count) {
+        if (engine instanceof GasComputeVulkan vk) OnVulkan.step(vk, encoder, advance, shown, empty, rectangles, count);
+        else OnOpenGl.step((GasComputeOpenGl) engine, advance, shown, empty, rectangles, count);
+    }
+
+    static void release(GasCompute engine) {
+        if (engine instanceof GasComputeVulkan vk) OnVulkan.close(vk);
+        else engine.close();
     }
 
     void close() {
         try {
-            if (vulkan) OnVulkan.close((GasComputeVulkan) gas);
-            else gas.close();
+            release(gas);
         } finally {
             shownView.close();
             shown.close();
@@ -192,13 +213,13 @@ final class GasComputeHost {
             return new GasComputeVulkan(box, device.vkDevice(), device.vma(), GasComputeHost::shader);
         }
 
-        static void step(GasComputeVulkan gas, CommandEncoder encoder, ByteBuffer grid, ByteBuffer map, int[] part, GpuTexture shown, boolean empty, int[] rectangles, int count) {
+        static void step(GasComputeVulkan gas, CommandEncoder encoder, Supplier<Object> advance, GpuTexture shown, boolean empty, int[] rectangles, int count) {
             VulkanCommandEncoder backend = (VulkanCommandEncoder) ((FrontendCommandEncoder) encoder).backend();
             long to = ((VulkanGpuTexture) shown).vkImage();
             // a command buffer of the frame's own, run after what the game has recorded so far and before what it records next
             VkCommandBuffer commands = backend.allocateAndBeginTransientCommandBuffer();
             gas.begin(commands);
-            gas.step(grid, map, part);
+            Object resultImage = advance.get();
             VkCompute compute = gas.compute();
             compute.all(commands);
             if (empty) {
@@ -208,7 +229,7 @@ final class GasComputeHost {
                 }
                 compute.all(commands);
             }
-            compute.copyRectangles(commands, (VkCompute.Image) gas.gas(), to, rectangles, count);
+            compute.copyRectangles(commands, (VkCompute.Image) resultImage, to, rectangles, count);
             gas.end();
             int result = VK10.vkEndCommandBuffer(commands);
             if (result != VK10.VK_SUCCESS) throw new IllegalStateException("Vulkan: the gas solver's commands could not be finished (" + result + ")");
@@ -224,14 +245,14 @@ final class GasComputeHost {
 
     /** What only OpenGL needs. */
     private static final class OnOpenGl {
-        static void step(GasComputeOpenGl gas, ByteBuffer grid, ByteBuffer map, int[] part, GpuTexture shown, boolean empty, int[] rectangles, int count) {
+        static void step(GasComputeOpenGl gas, Supplier<Object> advance, GpuTexture shown, boolean empty, int[] rectangles, int count) {
             int to = ((GlTexture) shown).glId();
             gas.begin();
             try {
-                gas.step(grid, map, part);
+                Object resultImage = advance.get();
                 GL45C.glMemoryBarrier(GL45C.GL_ALL_BARRIER_BITS);
                 if (empty) GL45C.glClearTexImage(to, 0, GL45C.GL_RGBA, GL45C.GL_FLOAT, (ByteBuffer) null);
-                GasComputeOpenGl.copy(gas.gas(), to, rectangles, count);
+                GasComputeOpenGl.copy(resultImage, to, rectangles, count);
             } finally {
                 gas.end();
             }

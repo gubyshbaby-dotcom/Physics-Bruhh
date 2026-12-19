@@ -155,7 +155,22 @@ impl Jets {
                             }
                             let r = r2.sqrt();
                             let weight = 1.0 - 2.5 * r;
-                            let pressure = weight * ((0.176 - r) * 1.67).max(-0.009) / r;
+                            // Impact between two converging streams. The normal impulse
+                            // converts relative motion into a spreading sheet. Only a
+                            // sharp collision entrains enough air to throw off drops.
+                            let approach =
+                                (0..3).map(|k| delta[k] * (b.v[k] - a.v[k])).sum::<f32>() / r;
+                            let shock = (approach - 2.8).max(0.0) * weight;
+                            if shock > 0.6 {
+                                let froth = (0.32 * shock).min(1.0);
+                                a.foam = a.foam.max(froth);
+                                b.foam = b.foam.max(froth);
+                                if shock > 2.0 && self.impacts.len() < 2 {
+                                    self.impacts.push([a.p[0], a.p[1], a.p[2], approach, 0.0]);
+                                }
+                            }
+                            let pressure =
+                                (weight * ((0.176 - r) * 1.67).max(-0.009) + 0.31 * shock) / r;
                             for k in 0..3 {
                                 let impulse =
                                     delta[k] * pressure + 0.029 * weight * (b.v[k] - a.v[k]);

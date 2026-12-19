@@ -41,7 +41,7 @@ final class WaterClient {
     private static final float[] falls = new float[64 * 4];
     private static int fallsCount;
     private static float stepMs;
-    private static String choice = "on";
+    static String choice = "on";
 
     static void arrived(long key, float[] mesh) { ARRIVED.put(key, mesh); }
 
@@ -59,6 +59,8 @@ final class WaterClient {
         SECTIONS.values().forEach(WaterDraw.Section::close);
         SECTIONS.clear();
         WaterDraw.clear();
+        WaterCompute.reset();
+        WaterLab.clear();
         WAVES.use(null);
         if (rust != null) { rust.close(); rust = null; }
         SPRAY.clear();
@@ -69,6 +71,7 @@ final class WaterClient {
     }
 
     static void tick(Minecraft mc) {
+        WaterLab.tick(mc);
         ClientLevel level = mc.level;
         if (world != level) { reset(); world = level; WaterBiomes.load(level); }
         if (level == null || mc.player == null) return;
@@ -91,6 +94,7 @@ final class WaterClient {
             receive();
             if (mc.isPaused()) return;
             ticks++;
+            WaterCompute.select(choice.equals("compute") || WaterLab.hasFields());
             if (ticks % 20 == 0) {
                 var it = SECTIONS.values().iterator();
                 while (it.hasNext()) {
@@ -121,6 +125,7 @@ final class WaterClient {
                 }
                 STREAMS.map(WAVES);
                 WAVES.commit();
+                WaterCompute.changed();
                 remap = false;
             }
             STREAMS.tick(level, eye, fast);
@@ -226,13 +231,13 @@ final class WaterClient {
         if (Packs.active) return Component.translatable("commands.physicsbruhh.water.pack");
         if (broken || !WaterMesh.hooked || !WaterDraw.ready(true)) return Component.translatable("commands.physicsbruhh.water.unavailable");
         boolean light = choice.equals("fast") || !WaterDraw.ready(false);
-        return Component.translatable("commands.physicsbruhh.water.info", (light ? "fast" : "on") + (rust == null ? " / Java" : " / Rust"), WAVES.columns(), SPRAY.size,
+        return Component.translatable("commands.physicsbruhh.water.info", (choice.equals("compute") && !WaterCompute.unavailable() ? "Compute 256²" : light ? "fast" : "on") + (rust == null ? " / Java" : " / Rust"), WAVES.columns(), SPRAY.size,
                 STREAMS.outlets(), STREAMS.particles(), WaterDraw.faces, String.format(Locale.ROOT, "%.2f", stepMs));
     }
 
     static void registerCommand(RegisterClientCommandsEvent event) {
         var cmd = Commands.literal("waterlook");
-        for (String mode : new String[]{"on", "fast", "off", "info"}) {
+        for (String mode : new String[]{"on", "fast", "compute", "off", "info"}) {
             cmd.then(Commands.literal(mode).executes(context -> {
                 if (!mode.equals("info")) {
                     choice = mode;
@@ -243,6 +248,10 @@ final class WaterClient {
                 return 1;
             }));
         }
+        cmd.then(Commands.literal("lab").executes(context -> {
+            WaterLab.open();
+            return 1;
+        }));
         event.getDispatcher().register(cmd);
     }
 }

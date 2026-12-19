@@ -33,6 +33,7 @@ vec3 swell(vec2 p, vec3 water) {
 }
 
 float heightOf(vec4 sampleValue) {
+    if (Grid.w > 1.5) return sampleValue.r;
     return (mix(sampleValue.r, sampleValue.g, Grid.w) * 255.0 - 128.0) / 512.0;
 }
 
@@ -40,6 +41,7 @@ float gridBlend(vec3 relative, vec2 uv) {
     if (Grid.w < 0.0 || any(greaterThan(abs(uv - 0.5), vec2(0.5)))) return 0.0;
     float level = texture(WaterWaves, uv).a * 255.0;
     float different = abs(relative.y - Grid.y - (level - 128.0) * 0.25);
+    if (Grid.w > 1.5) different = min(different, abs(relative.y - Grid.y - texture(WaterWaves, uv).r - (level - 128.0) * 0.25));
     vec2 edge = abs(uv - 0.5);
     return (1.0 - smoothstep(0.38, 0.50, max(edge.x, edge.y))) * (1.0 - smoothstep(0.35, 0.65, different));
 }

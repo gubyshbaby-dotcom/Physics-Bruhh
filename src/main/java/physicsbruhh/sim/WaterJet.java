@@ -61,7 +61,8 @@ public final class WaterJet {
         return (x * 73856093 ^ y * 19349663 ^ z * 83492791) & 8191;
     }
 
-    private void interact() {
+    private void interact(World world) {
+        int splashes = 0;
         Arrays.fill(heads, -1);
         for (int i = 0; i < count; i++) {
             Particle a = drops[i];
@@ -77,7 +78,15 @@ public final class WaterJet {
                         // Soft repulsion at short range and weak cohesion further out. Equal
                         // and opposite impulses preserve momentum even where two jets collide.
                         float weight = 1 - 2.5f * r;
-                        float pressure = weight * Math.max(-0.009f, (0.176f - r) * 1.67f) / r;
+                        float approach = (dx * (b.vx - a.vx) + dy * (b.vy - a.vy) + dz * (b.vz - a.vz)) / r;
+                        float shock = Math.max(0, approach - 2.8f) * weight;
+                        if (shock > 0.6f) {
+                            float froth = Math.min(1, shock * 0.32f);
+                            a.foam = Math.max(a.foam, froth);
+                            b.foam = Math.max(b.foam, froth);
+                            if (shock > 2 && splashes++ < 2) world.impact(a.x, a.y, a.z, approach, false);
+                        }
+                        float pressure = (weight * Math.max(-0.009f, (0.176f - r) * 1.67f) + 0.31f * shock) / r;
                         float viscosity = 0.029f * weight;
                         float ax = dx * pressure + (b.vx - a.vx) * viscosity;
                         float ay = dy * pressure + (b.vy - a.vy) * viscosity;
@@ -95,7 +104,7 @@ public final class WaterJet {
     public void step(World world) {
         if (count == 0) return;
         clock++;
-        interact();
+        interact(world);
         for (int i = count - 1; i >= 0; i--) {
             Particle p = drops[i];
             if (++p.age > 108 || !move(p, world)) {

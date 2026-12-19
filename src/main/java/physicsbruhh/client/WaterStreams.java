@@ -199,7 +199,8 @@ final class WaterStreams implements WaterJet.World, NativeWater.Terrain {
         }
         // Leave room for every active outlet even when the runoff stays on dry ground
         // for its full lifetime (16 particles per step for 108 steps fits in the pool).
-        int total = nozzles + natural.size();
+        int local = WaterLab.countJets(eye, running.length - nozzles);
+        int total = nozzles + natural.size() + local;
         int amount = Math.min(fast ? 4 : 6, 16 / Math.max(1, total));
         if (total == 0 && particles() == 0) { mesh = null; return; }
         if (mesh == null) mesh = new JetMesh();
@@ -216,6 +217,7 @@ final class WaterStreams implements WaterJet.World, NativeWater.Terrain {
                 if (rust == null) simulation.emit(o.x, o.y, o.z, o.vx, o.vy, o.vz, amount);
                 else rust.emit((float) (o.x - x), (float) (o.y - y), (float) (o.z - z), o.vx, o.vy, o.vz);
             }
+            WaterLab.emit(local, eye, rust, simulation, amount);
             if (rust == null) simulation.step(this);
         }
         Arrays.fill(running, 0, nozzles, null);

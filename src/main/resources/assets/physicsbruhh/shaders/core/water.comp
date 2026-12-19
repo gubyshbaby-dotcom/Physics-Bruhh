@@ -1,0 +1,116 @@
+// Staggered shallow-water grid. R is free surface elevation. G and B are
+// outward velocities at the east and south faces. A is entrained air.
+layout(local_size_x=8,local_size_y=8) in;
+layout(std140,binding=0) uniform WaterStep {
+    vec4 Shift; // cell shift, count of point impulses, count of field sources
+    vec4 Frame; // cell width, step time, tick, clear flag
+    vec4 Push[64];
+    vec4 Source[16]; // pairs of vec4 per source
+};
+layout(binding=1) uniform sampler2D State;
+layout(binding=2) uniform sampler2D Bed;
+layout(binding=3,rgba16f) uniform writeonly image2D Result;
+const float gravity=9.81;
+vec4 bed(ivec2 p) {
+    if (any(lessThan(p,ivec2(0))) || any(greaterThanEqual(p,textureSize(State,0)))) return vec4(0);
+    return texelFetch(Bed,p/8,0);
+}
+vec4 readCell(ivec2 p) {
+    return texelFetch(State,clamp(p,ivec2(0),textureSize(State,0)-1),0);
+}
+float depth(vec4 b) { return b.r*6.375; }
+float face(vec4 a, vec4 b) {
+    return abs(a.g-b.g)*255.0>2.1 ? 0.0 : min(depth(a),depth(b));
+}
+// For tangential speed v = 2 U s / (1 + s²), s = r/core, radial
+// equilibrium gives g d(eta)/dr = v²/r. Use the same potential on
+// both sides of each face to balance pressure in a sustained vortex.
+float equilibrium(vec2 p) {
+    float surface=0.0;
+    for (int j=0;j<int(Shift.w);j++) {
+        if (Source[2*j+1].z>0.5) continue;
+        vec4 a=Source[2*j];
+        vec2 s=(p-a.xy)/(0.19*a.z);
+        float edge=1.0-smoothstep(0.6,1.0,length(s)*0.19);
+        surface-=edge*2.0*a.w*a.w/(gravity*(1.0+dot(s,s)));
+    }
+    return max(-1.6,surface);
+}
+void main() {
+    ivec2 i=ivec2(gl_GlobalInvocationID.xy);
+    vec4 h=bed(i);
+    if (h.r==0.0) { imageStore(Result,i,vec4(0)); return; }
+    vec2 p=(vec2(i)+0.5)*Frame.x;
+    vec4 q=readCell(i);
+#ifdef INJECT
+    ivec2 was=i+ivec2(Shift.xy);
+    q=Frame.w>0.5 || any(lessThan(was,ivec2(0))) || any(greaterThanEqual(was,textureSize(State,0))) ? vec4(0) : readCell(was);
+    for (int j=0;j<int(Shift.z);j++) {
+        vec4 impulse=Push[j];
+        vec2 d=(p-impulse.xy)/impulse.z;
+        float r=dot(d,d);
+        if (r>=1.0) continue;
+        float k=(1.0-r)*(1.0-r);
+        q.r+=0.017*impulse.w*k*(1.0-4.0*r);
+        q.a=max(q.a,k*max(0.0,abs(impulse.w)-0.25)*0.30);
+    }
+    for (int j=0;j<int(Shift.w);j++) {
+        vec4 a=Source[2*j], b=Source[2*j+1];
+        vec2 d=p-a.xy;
+        if (b.z<0.5) {
+            // A driven vortex with a finite core. The depression balances v^2/r.
+            float r=length(d)/a.z;
+            float influence=1.0-smoothstep(0.35,1.0,r);
+            vec2 s=d/(0.19*a.z);
+            vec2 swirl=vec2(-s.y,s.x)*(2.0*a.w)/(1.0+dot(s,s));
+            q.gb=mix(q.gb,swirl,0.26*influence);
+            q.r=mix(q.r,equilibrium(p),0.43*influence);
+            float spiral=3.0*atan(d.y,d.x)-sign(a.w)*7.0*log(0.06+r)-Frame.z*0.072*a.w;
+            float streak=smoothstep(0.25,1.0,sin(spiral));
+            q.a=max(q.a,influence*(0.1+0.69*streak)*smoothstep(0.08,0.25,r));
+        } else {
+            // An initial travelling pulse with a compensating trough. Start
+            // with u = eta * sqrt(g/H), then let the solver carry the front.
+            float along=dot(d,b.xy)/max(0.65,0.21*a.z);
+            float crossRange=abs(dot(d,vec2(-b.y,b.x)))/a.z;
+            float eta=a.w*(1.0-2.0*along*along)*exp(-along*along)*(1.0-smoothstep(0.62,1.0,crossRange));
+            q.r+=eta;
+            q.gb+=b.xy*eta*sqrt(gravity/max(0.35,depth(h)));
+        }
+    }
+#elif defined(DISPLAY)
+    q=vec4(q.r,length(q.gb),q.a,h.g);
+    imageStore(Result,i,q);
+    return;
+#else
+    ivec2 dx=ivec2(1,0),dy=ivec2(0,1);
+    vec4 l=readCell(i-dx),r=readCell(i+dx),u=readCell(i-dy),d=readCell(i+dy);
+    float hl=face(h,bed(i-dx)),hr=face(h,bed(i+dx)),hu=face(h,bed(i-dy)),hd=face(h,bed(i+dy));
+    float dt=Frame.y, ratio=dt/Frame.x;
+    // Linearised continuity in flux form. Each pair of cells shares a flux
+    // and solid shorelines have zero normal discharge.
+
+    vec2 back=vec2(i)+0.5-ratio*q.gb;
+    vec4 carried=textureLod(State,back/vec2(textureSize(State,0)),0.0);
+    vec2 stepX=vec2(Frame.x,0.0),stepY=stepX.yx;
+    float head=q.r-equilibrium(p);
+    vec2 force=gravity*ratio*(vec2(head)-vec2(r.r-equilibrium(p+stepX),d.r-equilibrium(p+stepY)));
+    vec2 flow=(h.ba*255.0-128.0)/127.0;
+    // Use the advanced face velocities in continuity (symplectic Euler).
+    // With H <= 6.375 and eight substeps the Courant number stays below 0.4.
+    vec2 velocity=clamp(0.997*(q.gb+force)+flow*dt*0.52,vec2(-5.0),vec2(5.0));
+    vec2 oldFlow=(vec2(bed(i-dx).b,bed(i-dy).a)*255.0-128.0)/127.0;
+    vec2 incoming=clamp(0.997*(vec2(l.g,u.b)+gravity*ratio*(vec2(l.r-equilibrium(p-stepX),u.r-equilibrium(p-stepY))-head))+oldFlow*dt*0.52,vec2(-5.0),vec2(5.0));
+    float change=ratio*(hl*incoming.x-hr*velocity.x+hu*incoming.y-hd*velocity.y);
+    float slope=length(force)/(gravity*dt);
+    float bubbles=smoothstep(0.46,1.75,slope)*min(1.0,length(velocity));
+    q=vec4(0.9996*(q.r+change),hr>0.0 ? velocity.x : 0.0,hd>0.0 ? velocity.y : 0.0,
+           max(carried.a*0.994,bubbles));
+#endif
+    float edge=min(min(p.x,p.y),min(32.0-p.x,32.0-p.y));
+    q*=mix(0.78,1.0,smoothstep(0.0,2.1,edge));
+    q.r=clamp(q.r,-min(1.6,depth(h)*0.85),1.85);
+    q.gb=clamp(q.gb,vec2(-5.0),vec2(5.0));
+    q.a=clamp(q.a,0.0,1.0);
+    imageStore(Result,i,q);
+}

@@ -147,7 +147,7 @@ void main() {
         float effect = gridBlend(rel, uv);
         if (effect > 0.0) {
             vec2 ds = vec2(1.0 / float(textureSize(WaterWaves, 0).x), 0);
-            slope += effect * 2.0 * vec2(
+            slope += effect * (Grid.w > 1.5 ? 4.0 : 2.0) * vec2(
                 heightOf(texture(WaterWaves, uv + ds.xy)) - heightOf(texture(WaterWaves, uv - ds.xy)),
                 heightOf(texture(WaterWaves, uv + ds.yx)) - heightOf(texture(WaterWaves, uv - ds.yx)));
             foam = effect * texture(WaterWaves, uv).b;

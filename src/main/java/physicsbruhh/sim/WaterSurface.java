@@ -24,6 +24,13 @@ public final class WaterSurface {
     private final float[] h = new float[COUNT], old = new float[COUNT], velocity = new float[COUNT], foam = new float[COUNT];
     private int x0, z0, eyeY, ticksLeft, columns;
 
+    public interface Driver { void push(double x, double z, float radius, float speed); }
+    private Driver driver;
+    public void driver(Driver next) {
+        driver = next;
+        sleep();
+    }
+    public float flow(int i, int j, boolean z) { return (z ? driftZ : driftX)[j * BLOCKS + i]; }
     private NativeWater rust;
     public WaterSurface() { clear(); }
     public void use(NativeWater backend) { rust = backend; clear(); }
@@ -145,6 +152,11 @@ public final class WaterSurface {
     public void push(double x, double z, float radius, float speed) {
         float surface = level(x, z);
         if (surface == DRY || speed == 0) return;
+        if (driver != null) {
+            driver.push(x, z, radius, speed);
+            ticksLeft = 120;
+            return;
+        }
         if (rust != null) {
             rust.push((float) (x - x0), (float) (z - z0), radius, speed);
             ticksLeft = 120;
@@ -169,6 +181,7 @@ public final class WaterSurface {
     public void tick() {
         if (!moving()) return;
         if (--ticksLeft == 0) { sleep(); return; }
+        if (driver != null) return;
         if (rust != null) { rust.tick(); return; }
         if (currents) advectFoam();
         System.arraycopy(h, 0, old, 0, COUNT);

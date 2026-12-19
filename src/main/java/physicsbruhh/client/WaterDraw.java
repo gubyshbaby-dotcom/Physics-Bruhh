@@ -45,7 +45,7 @@ import static physicsbruhh.client.WaterClient.*;
 final class WaterDraw {
     private WaterDraw() {}
 
-    private static final int CUT = 4, FAST_CUT = 2;
+    private static final int CUT = 6, FAST_CUT = 2;
     private static final Identifier SHADER = Identifier.fromNamespaceAndPath(PhysicsBruhh.MODID, "core/water");
     private static final BindGroupLayout WATER = BindGroupLayout.builder()
             .withUniform("WaterFrame", UniformType.UNIFORM_BUFFER)
@@ -112,7 +112,7 @@ final class WaterDraw {
                 low = Math.min(low, height);
                 high = Math.max(high, height);
             }
-            bounds = new AABB(x, y + low - 0.3, z, x + 16, y + high + 0.3, z + 16);
+            bounds = new AABB(x, y + low - 1.35, z, x + 16, y + high + 2.2, z + 16);
         }
 
         void replace(float[] filtered) {
@@ -226,7 +226,8 @@ final class WaterDraw {
                     GpuFormat.RGBA8_UNORM, n, n, 1, 1);
             waveView = device.createTextureView(waves);
         }
-        if (uploadedTick < 0 || (WAVES.moving() && uploadedTick != ticks)) {
+        GpuTextureView computed = WaterCompute.update(encoder);
+        if (computed == null && (uploadedTick < 0 || (WAVES.moving() && uploadedTick != ticks))) {
             WAVES.write(pixels);
             encoder.writeToTexture(waves, pixels, 0, 0, 0, 0, n, n);
             uploadedTick = ticks;
@@ -263,7 +264,7 @@ final class WaterDraw {
                 pass.setPipeline(GooFluid.compiled((fast ? FAST : FULL)[i]));
                 pass.setUniform("Projection", projection);
                 pass.setUniform("WaterFrame", frame.currentBuffer());
-                pass.setUniform("WaterWaves", waveView, linear);
+                pass.setUniform("WaterWaves", computed == null ? waveView : computed, linear);
                 pass.setUniform("Sampler2", mc.gameRenderer.lightmap(), linear);
                 if (!fast) {
                     pass.setUniform("SceneSampler", scene.getColorTextureView(), linear);
@@ -308,7 +309,7 @@ final class WaterDraw {
             data.putInt(64, eye.getX()).putInt(68, eye.getY()).putInt(72, eye.getZ()).putInt(76, WaterSurface.BLOCKS);
             FloatBuffer out = data.asFloatBuffer().position(20);
             out.put((float) (eye.getX() - pos.x)).put((float) (eye.getY() - pos.y)).put((float) (eye.getZ() - pos.z)).put((ticks + partial) / 20);
-            out.put(WAVES.x() - eye.getX()).put(WAVES.y() - eye.getY()).put(WAVES.z() - eye.getZ()).put(WAVES.moving() ? partial : -1);
+            out.put(WAVES.x() - eye.getX()).put(WAVES.y() - eye.getY()).put(WAVES.z() - eye.getZ()).put(WaterCompute.running() ? 2 : WAVES.moving() ? partial : -1);
             out.put((float) -Math.sin(angle)).put(up).put(open ? (day ? 1 : 0.12f) * sky.rainBrightness * Math.min(up * 6, 1) : 0)
                     .put(RenderSystem.getDevice().getDeviceInfo().isZZeroToOne() ? 1 : 0);
             out.put(open ? sky.skyColor.x() : 0).put(open ? sky.skyColor.y() : 0).put(open ? sky.skyColor.z() : 0).put(open ? 1 : 0);
