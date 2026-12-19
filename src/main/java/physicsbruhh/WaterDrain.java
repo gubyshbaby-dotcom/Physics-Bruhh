@@ -12,6 +12,7 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -31,13 +32,13 @@ public final class WaterDrain implements AutoCloseable {
     private static final int MAX_OUTLETS=4;
     private static final IdentityHashMap<ServerLevel,Session> sessions=new IdentityHashMap<>();
     /** The velocity at the aperture drives the client FLIP fluid. Zero stops emission. */
-    public record Stream(BlockPos intake,BlockPos mouth,BlockPos impact,float speed,int head)
+    public record Stream(BlockPos intake,BlockPos mouth,BlockPos impact,float speed,float head)
             implements CustomPacketPayload {
         public static final Type<Stream> TYPE=new Type<>(Identifier.fromNamespaceAndPath(PhysicsBruhh.MODID,"spill"));
         public static final StreamCodec<RegistryFriendlyByteBuf,Stream> CODEC=StreamCodec.composite(
                 BlockPos.STREAM_CODEC,Stream::intake,BlockPos.STREAM_CODEC,Stream::mouth,
                 BlockPos.STREAM_CODEC,Stream::impact,ByteBufCodecs.FLOAT,Stream::speed,
-                ByteBufCodecs.VAR_INT,Stream::head,Stream::new);
+                ByteBufCodecs.FLOAT,Stream::head,Stream::new);
         @Override public Type<Stream> type(){return TYPE;}
     }
 
@@ -69,6 +70,7 @@ public final class WaterDrain implements AutoCloseable {
     private int age,lastLaunch;
     private BlockPos writing,impact;
     private boolean emitting,finished;
+    private float head;
     private final LongOpenHashSet missing=new LongOpenHashSet();
 
     private WaterDrain(Session session, DrainStore.Outlet outlet) {
@@ -134,11 +136,13 @@ public final class WaterDrain implements AutoCloseable {
         if (!enabled(level) || WaterForces.running(level)) return false;
         BlockPos from=pos.relative(direction.getOpposite());
         var origin=level.getBlockState(from);
-        if (origin.getBlock() instanceof BasinWater) return true;
-        if (!source(origin)) return false;
+        boolean finite=origin.getBlock() instanceof BasinWater;
+        if (!finite && !source(origin)) return false;
         var s=sessions.computeIfAbsent(level,Session::new);
         for (var j:s.jobs) {
-            if (j.mouth.equals(pos)) return true;
+            if (!j.mouth.equals(pos)) continue;
+            if (j.finished && finite) level.scheduleTick(from,PhysicsBruhh.BASIN.get(),1);
+            return true;
         }
         if (direction!=Direction.DOWN) {
             var bed=level.getBlockState(pos.below());
@@ -149,7 +153,7 @@ public final class WaterDrain implements AutoCloseable {
                 BlockPos edge=pos.relative(direction);
                 if (!level.hasChunkAt(edge) || !level.getBlockState(edge).isAir()
                         || !openCell(level.getBlockState(edge.below()))) {
-                    spreadSinglePour(s,from);
+                    if (!finite) spreadSinglePour(s,from);
                     return true;
                 }
             }
@@ -163,6 +167,50 @@ public final class WaterDrain implements AutoCloseable {
         s.store.outlets.add(outlet);
         s.store.setDirty();
         return true;
+    }
+
+    /** The lip belongs to the free jet. A second face transfer through
+     * it would turn the same water into a falling column of basin cells.
+     * Scheduled ticks also discover a reopened sill after a plug or reload. */
+    static boolean sideFace(ServerLevel level,BlockPos p,BlockPos q,Direction d) {
+        var s=sessions.get(level);
+        if (s==null) return false;
+        for (var job:s.jobs) if (!job.finished && job.mouth.equals(q)) return true;
+        if (s.jobs.size()>=MAX_OUTLETS || !enabled(level)
+                || !level.getBlockState(p.below()).isSolid() || !level.getBlockState(q.below()).isSolid()) return false;
+        var edge=q.relative(d);
+        if (!level.hasChunkAt(edge) || !level.getBlockState(edge).isAir()
+                || !openCell(level.getBlockState(edge.below()))) return false;
+        return open(level,q,d);
+    }
+
+    /** Resolve an enclosed tank in the same finite-volume grid as the
+     * receiving pool. Check all boundaries before changing any blocks.
+     * Larger or unloaded reservoirs keep the sparse cross-chunk solver. */
+    private void resolveTank() {
+        var cells=new ArrayList<BlockPos>();
+        var seen=new LongOpenHashSet();
+        cells.add(intake);
+        seen.add(intake.asLong());
+        for (int i=0;i<cells.size();i++) {
+            BlockPos p=cells.get(i);
+            for (var d:Direction.values()) {
+                BlockPos q=p.relative(d);
+                if (q.equals(mouth) || !seen.add(q.asLong())) continue;
+                if (!level.isInWorldBounds(q) || !level.hasChunkAt(q)
+                        || !level.getWorldBorder().isWithinBounds(q)) return;
+                var b=level.getBlockState(q);
+                if (source(b)) {
+                    if (q.getY()<intake.getY() || cells.size()>=BasinFlow.LIMIT/2) return;
+                    cells.add(q);
+                } else if (b.isAir() ? d!=Direction.UP : !b.getFluidState().isEmpty()) return;
+            }
+        }
+        var water=BasinWater.state(BasinWater.FULL);
+        for (var p:cells) {
+            level.setBlock(p,water,Block.UPDATE_CLIENTS|Block.UPDATE_KNOWN_SHAPE);
+            session.basin().wake(p);
+        }
     }
 
     /** A single bucket on a level floor can spread without a lower outlet.
@@ -262,7 +310,9 @@ public final class WaterDrain implements AutoCloseable {
     private Trajectory trace(double speed) {
         int dx=mouth.getX()-intake.getX(), dz=mouth.getZ()-intake.getZ();
         double x=mouth.getX()+0.5-0.42*dx,z=mouth.getZ()+0.5-0.42*dz;
-        double y=mouth.getY()+(dx==0 && dz==0 ? 0.94 : 0.5);
+        boolean sideOutlet=dx!=0 || dz!=0;
+        double y=mouth.getY()+(sideOutlet ? grid.centre() : 0.94);
+        boolean sill=sideOutlet && !openCell(level.getBlockState(mouth.below()));
         double vx=dx*speed,vz=dz*speed,vy=dx==0 && dz==0 ? -speed : 0,t=0;
         BlockPos last=mouth;
         while (y>=level.getMinY()) {
@@ -277,6 +327,14 @@ public final class WaterDrain implements AutoCloseable {
             }
             y+=vy*dt-4.905*dt*dt;
             vy-=9.81*dt;
+            // Shallow water runs along the sill until it clears the edge.
+            if (sill && y<mouth.getY()+0.055 && Math.floor(x)==mouth.getX()
+                    && Math.floor(z)==mouth.getZ()) {
+                // A plug directly against the outer lip leaves no exit.
+                if (vx==0 && vz==0) return null;
+                y=mouth.getY()+0.055;
+                vy=0;
+            }
             probe.set(x,y,z);
             if (!level.isInWorldBounds(probe)) break;
             if (!available(probe)) return null;
@@ -294,11 +352,11 @@ public final class WaterDrain implements AutoCloseable {
         if (speed>0 && emitting && age%5!=0) return;
         emitting=speed>0;
         PacketDistributor.sendToPlayersNear(level,null,mouth.getX(),mouth.getY(),mouth.getZ(),48,
-                new Stream(intake,mouth,impact==null ? mouth : impact,speed,grid.inletHeight()));
+                new Stream(intake,mouth,impact==null ? mouth : impact,speed,head));
     }
 
-    /** A parcel carries a cubic metre, but only Q dt reaches the bed in
-     * one tick. Deposit into the actual impact column. All lateral travel
+    /** A parcel carries up to a cubic metre. Deposit into the actual
+     * impact column, retaining sub-block amounts in flight. All lateral travel
      * happens through wet faces in BasinFlow after landing. */
     private void land() {
         var flights=saved.flight();
@@ -361,20 +419,72 @@ public final class WaterDrain implements AutoCloseable {
         return !saved.flight().isEmpty();
     }
 
+    /** Draw from the free surface directly over the port. Neighbouring
+     * columns must refill it through the face solver. No distant donor
+     * can maintain pressure after this column becomes shallow. */
+    private boolean localStep(int amount) {
+        BlockPos top=intake;
+        int depth=amount;
+        while (amount==BasinWater.FULL && top.getY()<level.getMaxY()) {
+            int above=BasinWater.amount(level.getBlockState(top.above()));
+            if (above==0) break;
+            top=top.above();
+            depth+=above;
+            amount=above;
+        }
+        head=(float)depth/BasinWater.FULL;
+        int take=Math.min(BasinWater.FULL,grid.sideDischarge(depth));
+        float speed=grid.speed();
+        if (take==0) {
+            if (emitting) notifyFlow(speed);
+            return true;
+        }
+        Trajectory jet=trace(speed);
+        if (jet==null || jet.end.getY()>=intake.getY()
+                || saved.flight().size()>jet.ticks+2
+                || full(jet.end) && jet.end.getY()+1>=intake.getY()) {
+            notifyFlow(0);
+            return true;
+        }
+        // The freshly replenished top film can be thinner than one
+        // tick's discharge. Continue into the full cell underneath.
+        // If a block update intervenes, only book what actually left.
+        int first=Math.min(amount,take);
+        if (!write(top,BasinWater.state(amount-first))) return true;
+        if (first<take) {
+            BlockPos below=top.below();
+            if (BasinWater.amount(level.getBlockState(below))!=BasinWater.FULL
+                    || !write(below,BasinWater.state(BasinWater.FULL-(take-first)))) take=first;
+        }
+        impact=jet.end;
+        saved.flight().add(new DrainStore.Parcel(top,impact,level.getGameTime()+jet.ticks,take,speed));
+        session.store.setDirty();
+        lastLaunch=age;
+        notifyFlow(speed);
+        return true;
+    }
+
     private boolean step(boolean enabled) {
         age++;
         land();
         if (finished || !enabled) return stop();
-        if (emitting && age-lastLaunch>12) notifyFlow(0);
         if (WaterForces.running(level)) {notifyFlow(0);return true;}
-        if (!available(intake) || !available(mouth)) return true;
-        if (!source(level.getBlockState(intake)) || !vacant(mouth)) return stop();
+        if (!available(intake) || !available(mouth)) {notifyFlow(0);return true;}
+        if (!vacant(mouth)) return stop();
+        boolean side=intake.getY()==mouth.getY();
+        if (side && age==1 && source(level.getBlockState(intake))) resolveTank();
+        var state=level.getBlockState(intake);
+        if (side && BasinWater.amount(state)>0) return localStep(BasinWater.amount(state));
+        if (!source(state)) return stop();
+        if (emitting && age-lastLaunch>12) notifyFlow(0);
         if (!dirty.isEmpty()) {
             var it=dirty.iterator();
             if (sample(ChunkPos.unpack(it.nextLong()))) it.remove();
             return true;
         }
-        grid.step(true);
+        if (side) grid.stepSide();
+        else grid.step(true);
+        head=grid.inletHeight();
         if (grid.needsChunk()) sample(new ChunkPos(grid.chunkX(),grid.chunkZ()));
         if (grid.exhausted()) return stop();
         if (grid.speed()==0) {notifyFlow(0);return true;}

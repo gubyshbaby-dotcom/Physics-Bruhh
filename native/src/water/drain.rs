@@ -7,6 +7,41 @@ use std::collections::{BinaryHeap, HashMap, VecDeque};
 type Point = (i32, i32);
 const SIDES: [Point; 4] = [(0, -1), (-1, 0), (1, 0), (0, 1)];
 const HEADER: usize = 12;
+const DT: f64 = 0.05;
+const CD: f64 = 0.62;
+const UNITS: f64 = super::basin::FULL as f64;
+
+#[derive(Clone, Copy)]
+struct SideFlow {
+    speed: f64,
+    rate: f64,
+    centre: f64,
+}
+
+// Integrate sqrt(2g(h-y)) and its first moment over the wet part
+// of a one-metre square port. Factored differences avoid cancellation
+// for a deep reservoir. Below the lintel Q falls as h^(3/2).
+fn side_flow(h: f64) -> SideFlow {
+    if h <= 0. {
+        return SideFlow {
+            speed: 0.,
+            rate: 0.,
+            centre: 0.,
+        };
+    }
+    let wet = h.min(1.);
+    let a = h.sqrt();
+    let b = (h - wet).sqrt();
+    let sum = a * a + a * b + b * b;
+    let speed = 19.62_f64.sqrt() * (2. / 3.) * sum / (a + b);
+    let centre = wet * (2. * a * a * a + 4. * a * a * b + 6. * a * b * b + 3. * b * b * b)
+        / (5. * sum * (a + b));
+    SideFlow {
+        speed,
+        rate: CD * wet * speed,
+        centre,
+    }
+}
 
 fn chunk((x, z): Point) -> Point {
     (x >> 4, z >> 4)
@@ -170,7 +205,18 @@ impl Reservoir {
         Some(())
     }
 
-    fn step(&mut self, out: &mut [i32], advance: bool) {
+    // A resolved tank supplies fractions of a block from its local column.
+    // Only carry rounding error. A blocked outlet cannot bank pressure.
+    fn local(&mut self, out: &mut [i32], units: i32) {
+        let flow = side_flow(units as f64 / UNITS);
+        let amount = self.credit + DT * flow.rate * UNITS;
+        self.credit = amount.fract();
+        out[9] = (flow.speed as f32).to_bits() as i32;
+        out[10] = (flow.centre as f32).to_bits() as i32;
+        out[11] = (amount as i32).min(units);
+    }
+
+    fn step(&mut self, out: &mut [i32], advance: bool, side: bool) {
         let need = self.explore(2048);
         out[..HEADER].fill(0);
         if let Some((x, z)) = need {
@@ -186,12 +232,19 @@ impl Reservoir {
         out[7] = self.get(self.root).map_or(0, |c| c.top as i32);
         out[8] = self.water.len() as i32;
         if let Some(((x, z), top)) = self.donor() {
-            // Torricelli velocity at the centre of a one-block orifice.
-            // 0.62 is the discharge coefficient. Carry fractional m³ across ticks.
-            let head = (top as f64 - 0.5).max(0.);
-            let speed = (19.62 * head).sqrt();
+            // The upstream column sets side pressure even when a taller
+            // remote donor replaces its volume. Bottom drains keep their
+            // centre-head convention.
+            let (speed, rate) = if side {
+                let flow = side_flow(out[7] as f64);
+                out[10] = (flow.centre as f32).to_bits() as i32;
+                (flow.speed, flow.rate)
+            } else {
+                let speed = (19.62 * (top as f64 - 0.5)).sqrt();
+                (speed, CD * speed)
+            };
             if advance {
-                self.credit = (self.credit + 0.05 * 0.62 * speed).min(2.);
+                self.credit = (self.credit + DT * rate).min(2.);
             }
             out[3] = if self.credit >= 1. { 2 } else { 1 };
             out[4] = x;
@@ -241,7 +294,8 @@ pub extern "system" fn Java_physicsbruhh_sim_NativeDrain_nRun(
         }
         let a = std::slice::from_raw_parts_mut(bytes.as_mut_ptr().cast::<i32>(), HEADER + 256);
         match op {
-            0 => r.step(a, value != 0),
+            0 => r.step(a, value != 0, x != 0),
+            4 if value >= 0 => r.local(a, value),
             1 => r.supply((x, z), &a[HEADER..]),
             2 => r.debit((x, z), value as u16)?,
             _ => return None,
@@ -359,12 +413,36 @@ mod tests {
         assert_eq!(r.water.len(), 256);
     }
     #[test]
+    fn wetted_side_port_drains_continuously() {
+        let full = side_flow(1.);
+        assert!((full.rate - 1.8308).abs() < 0.001);
+        assert!((full.centre - 0.4).abs() < 1e-8);
+        let low = side_flow(0.25);
+        assert!((low.rate * 8. - full.rate).abs() < 1e-8);
+        assert!((low.speed * 2. - full.speed).abs() < 1e-8);
+        assert!((low.centre - 0.1).abs() < 1e-8);
+        let deep = side_flow(25.);
+        assert!((deep.speed - (19.62_f64 * 24.5).sqrt()).abs() < 0.001);
+        assert!((0.498..0.5).contains(&deep.centre));
+        assert!(side_flow(1.00001).rate - full.rate < 0.0001);
+        assert_eq!(side_flow(0.).rate, 0.);
+        let mut r = Reservoir::new((0, 0));
+        let mut a = [0; HEADER];
+        let mut total = 0;
+        for _ in 0..200 {
+            r.local(&mut a, 32);
+            total += a[11];
+        }
+        assert_eq!(total, (low.rate * 10. * UNITS) as i32);
+    }
+
+    #[test]
     fn discharge_conserves_fractional_volume() {
         let mut r = Reservoir::new((0, 0));
         finish(&mut r, |x, z| if x == 0 && z == 0 { 10 } else { 0 });
         let mut a = [0; HEADER];
         for _ in 0..20 {
-            r.step(&mut a, true);
+            r.step(&mut a, true, false);
             if a[3] == 2 {
                 r.debit((0, 0), a[6] as u16).unwrap();
             }

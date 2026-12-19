@@ -30,6 +30,13 @@ public final class NativeDrain implements AutoCloseable {
     public void supply(int cx,int cz) { run(1,cx,cz,0); }
     public boolean cached(int cx,int cz) { return run(3,cx,cz,0)!=0; }
     public void step(boolean advance) { run(0,0,0,advance?1:0); }
+    public void stepSide() { run(0,1,0,1); }
+    /** Local upstream volume in NativeBasin units per square metre. */
+    public int sideDischarge(int depth) {
+        run(4,0,0,depth);
+        return data.get(11);
+    }
+    public float centre() { return Float.intBitsToFloat(data.get(10)); }
     public boolean needsChunk() { return data.get(0)!=0; }
     public int chunkX() { return data.get(1); }
     public int chunkZ() { return data.get(2); }

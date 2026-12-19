@@ -57,6 +57,22 @@ public final class WaterJet {
         }
     }
 
+    /** Java fallback for a partially wetted rectangular side opening. */
+    public void emitSide(double x,double y,double z,int dx,int dz,float speed,float wet,int amount) {
+        for (int i=0;i<amount && count<LIMIT;i++) {
+            if (drops[count]==null) drops[count]=new Particle();
+            Particle d=drops[count++];
+            float across=0.86f*((i+random.nextFloat())/amount-0.5f);
+            d.x=x+across*dz;
+            d.z=z-across*dx;
+            d.y=y+wet*(1-Math.pow(random.nextFloat(),2./3.));
+            d.vx=speed*dx;
+            d.vz=speed*dz;
+            d.vy=0;
+            d.age=0;
+        }
+    }
+
     private static int hash(int x, int y, int z) {
         return (x * 73856093 ^ y * 19349663 ^ z * 83492791) & 8191;
     }

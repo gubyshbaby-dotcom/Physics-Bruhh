@@ -4,7 +4,7 @@
 //! are walls. Depth lives in the world, velocity is a transient in m/s.
 use super::{bytes, guard, jint, JByteBuffer, JClass, JNIEnv};
 
-const FULL: i32 = 128;
+pub(super) const FULL: i32 = 128;
 const DT: f32 = 0.05;
 const G: f32 = 9.81;
 const STRIDE: usize = 10;

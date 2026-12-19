@@ -81,6 +81,22 @@ final class WaterCheck {
     }
 
     private static void drain() {
+        try (var grid=new NativeDrain(1,1)) {
+            int volume=0;
+            for (int tick=0;tick<200;tick++) volume+=grid.sideDischarge(NativeBasin.FULL/4);
+            SimCheck.check("quarter-wet side opening integrates 10 s of discharge",
+                    volume==292 && Math.abs(grid.centre()-0.1f)<0.001f
+                            && Math.abs(grid.speed()-1.4765f)<0.001f,"volume "+volume);
+            SimCheck.check("dry port supplies no jet",grid.sideDischarge(0)==0 && grid.speed()==0,"");
+        }
+        try (var grid=new NativeDrain(1,1)) {
+            grid.column(1,1,0,1);
+            grid.column(2,1,0,5);
+            grid.supply(0,0);
+            grid.stepSide();
+            SimCheck.check("the upstream waterline sets side speed even with a taller donor",
+                    grid.top()==5 && Math.abs(grid.speed()-2.953f)<0.001f,"");
+        }
         // Cross zero, negative coordinates, and both edges of the old patch.
         // The channel is one block deep, so a premature debit could cut it.
         try (var grid=new NativeDrain(-17,-1)) {

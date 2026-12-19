@@ -5,6 +5,7 @@ const STREAM: i32 = 0;
 const CREST: i32 = -1;
 const SPILL: i32 = -2;
 const DT: f32 = 1.0 / 40.0;
+const CONTACT: f32 = 0.055;
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Particle {
@@ -15,6 +16,7 @@ pub(super) struct Particle {
     age: u16,
     sheet: bool,
     detached: bool,
+    film: f32,
     immersed: f32,
     group: i32,
 }
@@ -23,6 +25,32 @@ impl Particle {
     fn spray(&self) -> bool {
         self.group == CREST && self.age >= 5 || self.detached && !self.sheet
     }
+    // A free sheet leaving a convex lip can share the MAC stencil
+    // with the closed face behind it. Retain outgoing momentum within
+    // that stencil. Swept contacts still stop motion into the next solid.
+    pub(super) fn separate(
+        &mut self,
+        incoming: [f32; 3],
+        dx: f32,
+        solid: impl Fn([f32; 3]) -> bool,
+    ) {
+        if self.group != SPILL || self.immersed > 0. || self.sheet {
+            return;
+        }
+        for axis in [0, 2] {
+            let u = incoming[axis];
+            if u.abs() < 0.1 {
+                continue;
+            }
+            let mut behind = self.p;
+            behind[axis] -= u.signum() * (dx + CONTACT);
+            if solid(behind) {
+                self.v[axis] = u;
+                self.transport[axis] = u;
+            }
+        }
+    }
+
     pub(super) fn surface_motion(&mut self, mass: f32, pic: [f32; 3], speed2: f32) {
         if self.group != SPILL && self.group != STREAM {
             return;
@@ -30,7 +58,11 @@ impl Particle {
         let rim = (1. - mass / 6.).clamp(0., 1.);
         if self.age > 3 && !self.sheet && speed2 > 16. {
             // Hysteresis prevents spray flickering back into the surface.
-            self.detached = mass < if self.detached { 2.35 } else { 1.38 };
+            // A thin sheet carries fewer markers than a filled cell even
+            // before it breaks up. Account for the wet aperture when
+            // deciding which markers are truly isolated.
+            let threshold = if self.detached { 2.35 } else { 1.38 };
+            self.detached = mass < threshold * (1. - self.film).powi(2);
             for a in 0..3 {
                 self.transport[a] =
                     (self.transport[a] + 0.62 * rim * (self.v[a] - pic[a])).clamp(-17., 17.);
@@ -112,12 +144,61 @@ impl Jets {
         });
     }
 
-    // A pressure-driven aperture emits a volume Q dt rather than a fixed
-    // number of particles per draw. Sample the contracted cross section and
-    // release times separately, then hand the markers to the normal FLIP grid.
+    // Horizontal ports have a floor and a free surface. Sample equal
+    // discharges, not equal heights: the lower layers leave faster. The
+    // supplied mean speed includes the client velocity limit.
+    fn side_spill(&mut self, a: &[f32], v: [f32; 3], speed: f32) -> usize {
+        let h = a[4];
+        let wet = h.min(1.);
+        let flux = 0.62 * wet * speed * 0.05 * 216.;
+        let n = ((flux + random(&mut self.seed)) as usize).min(LIMIT - self.len());
+        let bottom = h * h.sqrt();
+        let top = (h - wet) * (h - wet).sqrt();
+        let mean = (2. / 3.) * (bottom - top) / wet;
+        let phase = self.clock as f32 * DT;
+        let before = self.len();
+        for i in 0..n {
+            let time = 0.05 * (i as f32 + random(&mut self.seed)) / n as f32;
+            let u = (i as f32 * 0.618034 + random(&mut self.seed) * 0.23 + phase * 3.1).fract();
+            let root = (bottom - u * (bottom - top)).cbrt();
+            let height = (h - root * root).clamp(0., wet);
+            let across =
+                (i as f32 * 0.414214 + random(&mut self.seed) * 0.25 + phase * 2.7).fract() - 0.5;
+            let shear = (19.1 * (phase - time) + 7.3 * across).sin();
+            let factor = root / mean * (1. + 0.035 * shear);
+            let mut p = Particle {
+                // Below half a metre the sheet contracts to less than
+                // one FLIP cell at the vena contracta.
+                film: (1. - 2. * wet).max(0.),
+                group: SPILL,
+                ..Particle::default()
+            };
+            // Lateral contraction of the sheet leaves room for the wall
+            // boundary. Gravity and terrain take over immediately.
+            let transverse = if v[0] == 0. { 0 } else { 2 };
+            for k in [0, 2] {
+                p.v[k] = v[k] * factor;
+                p.p[k] = a[k] + time * p.v[k];
+            }
+            p.p[transverse] += 0.86 * across;
+            p.v[transverse] =
+                speed * (0.039 * shear + 0.075 * (random(&mut self.seed) - 0.5) - 0.08 * across);
+            p.p[1] = a[1] + (0.82 * height - 4.905 * time * time).max(CONTACT);
+            p.v[1] = -9.81 * time + 0.022 * speed * shear;
+            if p.p.iter().all(|v| v.abs() < 23.) {
+                self.particles.push(p);
+            }
+        }
+        self.len() - before
+    }
+
+    // The aperture emits a volume Q dt at 216 markers per cubic metre.
     fn spill(&mut self, a: &[f32]) -> usize {
         let v = [a[7], a[8], a[9]];
         let speed = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        if v[1] == 0. && speed > 0. {
+            return self.side_spill(a, v, speed);
+        }
         let n = (0.62 * speed * 0.05 * 216.).round() as usize;
         let before = self.len();
         let n = n.min(LIMIT - before);
@@ -405,14 +486,14 @@ impl Jets {
 
     fn advance(&mut self, mut p: Particle, terrain: &[f32], dt: f32) -> Option<Particle> {
         let max = p.transport.iter().map(|u| u.abs()).fold(0.0f32, f32::max);
-        let steps = 1 + (max * dt / 0.055) as usize;
+        let steps = 1 + (max * dt / CONTACT) as usize;
         let mut hit = 0.0f32;
         for _ in 0..steps {
             for k in [0, 2, 1] {
                 let mut q = p.p;
                 q[k] += p.transport[k] * dt / steps as f32;
                 let mut edge = q;
-                edge[k] += 0.055 * p.transport[k].signum();
+                edge[k] += CONTACT * p.transport[k].signum();
                 if Self::material(&self.cells, edge, terrain) == -1
                     || Self::material(&self.cells, q, terrain) == -1
                 {
@@ -443,7 +524,15 @@ impl Jets {
         p.sheet = Self::material(&self.cells, below, terrain) == -1;
         if p.sheet {
             // Dissipate tangential motion in contact with rough ground.
-            let drag = 1.0 / (1.0 + 2.4 * dt);
+            // The one-block sill is still being fed from upstream. Apply
+            // bed friction after impact, without arresting a shallow sheet
+            // inside the wall before it can reach the outer edge.
+            let friction = if p.group == SPILL && p.foam < 0.2 {
+                0.24
+            } else {
+                2.4
+            };
+            let drag = 1.0 / (1.0 + friction * dt);
             p.v[0] *= drag;
             p.v[2] *= drag;
         }
@@ -518,7 +607,7 @@ impl Jets {
                 if p.spray() {
                     continue;
                 }
-                self.mesh.add(p.p, p.transport, p.foam, p.sheet);
+                self.mesh.add(p.p, p.transport, p.foam, p.sheet, p.film);
                 if self.mesh.overflow {
                     break;
                 }
@@ -577,6 +666,72 @@ mod tests {
             };
         }
         j.tick(&[], 6, terrain, false);
+    }
+
+    #[test]
+    fn side_spill_is_fed_only_below_the_waterline() {
+        let mut j = Jets::default();
+        for (axis, sign) in [(0, 1.), (2, -1.)] {
+            let mut sum = [0; 2];
+            for (slot, head) in [1.0f32, 0.25].into_iter().enumerate() {
+                let mut a = [0.; 12];
+                a[3..6].copy_from_slice(&[1., head, 1.]);
+                a[7 + axis] = sign * 2.953 * head.sqrt();
+                for _ in 0..100 {
+                    sum[slot] += j.spill(&a);
+                    for p in &j.particles {
+                        assert!(p.p[1] >= 0. && p.p[1] < head);
+                        assert!(p.v[axis] * sign > 0.);
+                        assert!(p.p[2 - axis].abs() <= 0.5);
+                    }
+                    j.particles.clear();
+                }
+            }
+            assert!((7.5..8.5).contains(&(sum[0] as f32 / sum[1] as f32)));
+        }
+    }
+
+    #[test]
+    fn side_spill_clears_the_sill() {
+        for h in [0.25f32, 0.6, 1., 5.] {
+            let wet = h.min(1.);
+            let speed = 2.953 * (h.powf(1.5) - (h - wet).powf(1.5)) / wet;
+            let mut j = Jets::default();
+            let mut buf = vec![0.; 64 * 64 * 64];
+            let mut impacts = Vec::new();
+            for t in 0..76 {
+                if t < 48 {
+                    j.volume(
+                        [0; 3],
+                        SPILL,
+                        &[0.08, 5., 0.5, 1., h, 1., 0., speed, 0., 0., 0., 0.],
+                    );
+                }
+                let n = j.prepare([0; 3], &[], &mut buf);
+                for v in &mut buf[..n] {
+                    let k = *v as i32;
+                    let (x, y, z) = ((k & 63) - 32, ((k >> 6) & 63) - 32, (k >> 12) - 32);
+                    *v = if x == 0 && (y != 5 || z != 0) {
+                        -1.
+                    } else if y < 0 {
+                        -2.
+                    } else {
+                        0.
+                    };
+                }
+                j.tick(&[], 6, &buf, false);
+                impacts.extend(j.impacts.iter().filter(|hit| hit[4] > 0.).map(|hit| hit[0]));
+            }
+            let mean = impacts.iter().sum::<f32>() / impacts.len() as f32;
+            // The one-metre sill supports the stream until the drop.
+            // Compare against ballistic travel, allowing half a block
+            // for shear, bed friction and the subcell contact margin.
+            let expected = 1. + speed * (10.0_f32 / 9.81).sqrt();
+            assert!(
+                impacts.len() > 50 && (mean - expected).abs() < 0.55,
+                "depth {h}, mean {mean}, expected {expected}"
+            );
+        }
     }
 
     #[test]

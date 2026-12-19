@@ -15,7 +15,7 @@ import physicsbruhh.sim.NativeBasin;
 final class BasinFlow {
     private static final Direction[] FACES={Direction.DOWN,Direction.UP,Direction.WEST,Direction.EAST,
             Direction.NORTH,Direction.SOUTH};
-    private static final int LIMIT=512;
+    static final int LIMIT=512;
     private final ServerLevel level;
     private final LongOpenHashSet active=new LongOpenHashSet();
     private final Long2FloatOpenHashMap impulse=new Long2FloatOpenHashMap();
@@ -88,7 +88,9 @@ final class BasinFlow {
                     continue;
                 }
                 int j=sample(q);
-                if (j>=0) grid.link(i,d,j);
+                if (j<0) continue;
+                if (d>=2 && amounts[j]==0 && WaterDrain.sideFace(level,p,q,FACES[d])) continue;
+                grid.link(i,d,j);
             }
         }
         active.clear();

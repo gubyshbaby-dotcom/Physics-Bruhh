@@ -28,6 +28,7 @@ struct Cell {
     old: [f32; 3],
     u: [f32; 3],
     valid: u8,
+    fluid: u8,
     mass: f32,
 }
 #[derive(Default)]
@@ -171,10 +172,63 @@ impl Grid {
         }
     }
 
+    // Fill one sparse halo around the liquid. Before projection only
+    // weighted open faces supply missing data. Afterwards use the same
+    // neighbours for both velocity fields so their FLIP difference is
+    // meaningful. A filled face never becomes a donor within this pass.
+    fn extend(&mut self, projected: bool) {
+        for i in 1..self.cells.len() {
+            let k = self.cells[i].key;
+            for a in 0..3 {
+                let bit = 1 << a;
+                let covered = self.cells[i].fluid & bit != 0;
+                if projected {
+                    if covered {
+                        continue;
+                    }
+                } else if !covered || self.cells[i].weight[a] > 1e-8 {
+                    continue;
+                }
+                let (mut n, mut old, mut u) = (0, 0., 0.);
+                for stride in STRIDE {
+                    for pos in [k - stride, k + stride] {
+                        let nb = &self.cells[self.slots[pos] as usize];
+                        if nb.fluid & bit == 0 || (!projected && nb.weight[a] <= 1e-8) {
+                            continue;
+                        }
+                        n += 1;
+                        old += nb.old[a];
+                        u += nb.u[a];
+                    }
+                }
+                if n > 0 {
+                    self.cells[i].old[a] = old / n as f32;
+                    self.cells[i].u[a] = u / n as f32;
+                    self.cells[i].valid |= bit;
+                }
+            }
+        }
+    }
+
     fn project(&mut self, dt: f32, rounds: usize) {
         self.pressure.clear();
         self.pressure.resize(self.rows.len() + 1, 0.0); // index zero = atmosphere
+        for r in &self.rows {
+            let k = self.cells[r.cell].key;
+            for a in 0..3 {
+                let hi = self.slots[k + STRIDE[a]] as usize;
+                let lo = self.slots[k - STRIDE[a]] as usize;
+                if self.cells[lo].kind != SOLID {
+                    self.cells[r.cell].fluid |= 1 << a;
+                }
+                if self.cells[hi].kind != SOLID {
+                    self.cells[hi].fluid |= 1 << a;
+                }
+            }
+        }
+        self.extend(false);
         for c in &mut self.cells[1..] {
+            c.valid = c.fluid;
             c.u[1] -= 9.81 * dt;
         }
         let mut initial = 0.0f32;
@@ -189,7 +243,6 @@ impl Grid {
                 for (j, id, f) in [(0, lo, r.cell), (1, hi, hi)] {
                     let kind = self.cells[id].kind;
                     r.other[2 * a + j] = kind.max(0) as usize;
-                    self.cells[f].valid |= 1 << a;
                     if kind == SOLID {
                         self.cells[f].u[a] = 0.0;
                     } else {
@@ -291,9 +344,11 @@ impl Grid {
         dt: f32,
         fast: bool,
     ) {
-        self.rasterize(particles, solid);
+        self.rasterize(particles, &solid);
         self.project(dt, if fast { 12 } else { 28 });
+        self.extend(true);
         for p in particles {
+            let incoming = p.v;
             let (pic, dv) = self.sample(p.p, p.v, true);
             let mut mismatch = 0.0;
             for a in 0..3 {
@@ -312,6 +367,7 @@ impl Grid {
             let exposure = (1. - cell.mass / 8.).clamp(0., 1.);
             let speed2 = pic.iter().map(|u| u * u).sum::<f32>();
             p.surface_motion(cell.mass, pic, speed2);
+            p.separate(incoming, 1. / RES, &solid);
             let shear = (speed2.sqrt() - 3.5).max(0.);
             let churn = (mismatch.sqrt() - 0.48).max(0.);
             let rate = exposure * (0.020 * shear * shear + 1.65 * churn);

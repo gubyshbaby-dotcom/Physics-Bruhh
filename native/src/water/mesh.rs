@@ -68,7 +68,7 @@ impl Mesh {
         }
         i
     }
-    pub fn add(&mut self, xyz: [f32; 3], velocity: [f32; 3], air: f32, sheet: bool) {
+    pub fn add(&mut self, xyz: [f32; 3], velocity: [f32; 3], air: f32, sheet: bool, film: f32) {
         let [a, b, c] = xyz.map(|v| v * self.scale + 128.0);
         if [a, b, c].iter().any(|v| !(6.0..=249.0).contains(v)) || self.touched.len() > 64000 {
             self.overflow = true;
@@ -76,16 +76,26 @@ impl Mesh {
         }
         // A shallow puddle spreads laterally at the floor. An anisotropic
         // kernel avoids turning a thin continuous film into rows of beads.
-        let r = (self.scale * if sheet { 0.51 } else { 0.355 }).max(1.35);
-        let vertical = if sheet { 2.4 } else { 1.0 };
+        // Falling films accelerate and the spacing along the flow
+        // increases. Stretch support along gravity and shrink both
+        // horizontal radii to preserve the kernel volume.
+        let stretch = if sheet {
+            1.
+        } else {
+            1. + film * (-velocity[1] * 0.25).clamp(0., 2.)
+        };
+        let base = if sheet { 0.51 - 0.22 * film } else { 0.355 };
+        let r = (self.scale * base / stretch.sqrt()).max(1.35);
+        let ry = (self.scale * base * stretch).max(1.35);
+        let vertical = if sheet { 2.4 } else { (r / ry).powi(2) };
         let inv = 1.0 / (r * r);
-        let range = |v: f32| ((v - r) as i32 + 1)..=((v + r) as i32);
-        for x in range(a) {
+        let range = |v: f32, radius: f32| ((v - radius) as i32 + 1)..=((v + radius) as i32);
+        for x in range(a, r) {
             let dx = x as f32 - a;
-            for y in range(b) {
+            for y in range(b, ry) {
                 let dy = y as f32 - b;
                 let xy = dx * dx + vertical * dy * dy;
-                for z in range(c) {
+                for z in range(c, r) {
                     let dz = z as f32 - c;
                     let w = 1.0 - (xy + dz * dz) * inv;
                     if w <= 0.0 {

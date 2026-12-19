@@ -47,7 +47,8 @@ final class WaterStreams implements WaterJet.World, NativeWater.Terrain {
             var a=stream.intake();
             int dx=p.getX()-a.getX(), dy=p.getY()-a.getY(), dz=p.getZ()-a.getZ();
             float speed=Math.min(17f,stream.speed());
-            double x=p.getX()+0.5-0.42*dx,y=p.getY()+0.5-0.44*dy,z=p.getZ()+0.5-0.42*dz;
+            float wet=dy<0 ? 1f : Math.min(1f,stream.head());
+            double x=p.getX()+0.5-0.42*dx,y=p.getY()+(dy<0 ? 0.94 : 0),z=p.getZ()+0.5-0.42*dz;
             if (Math.abs(x-eye.getX())>19 || Math.abs(z-eye.getZ())>19) continue;
             // A long vertical waterfall may enter the visible simulation
             // from above the camera. Continue with the speed gained in free fall.
@@ -60,12 +61,16 @@ final class WaterStreams implements WaterJet.World, NativeWater.Terrain {
             if (WaterClient.rust!=null) {
                 WaterClient.rust.volume(eye.getX(),eye.getY(),eye.getZ(),-2,
                         (float)(x-eye.getX()),(float)(y-eye.getY()),(float)(z-eye.getZ()),
-                        1,1,1,0,dx*speed,dy*speed,dz*speed,0,0);
-            } else simulation.emit(x,y,z,dx*speed,dy*speed,dz*speed,8);
+                        1,Math.min(48f,stream.head()),1,0,dx*speed,dy*speed,dz*speed,0,0);
+            } else {
+                int count=Math.round(Math.min(8,1.8f*speed)*wet);
+                if (dy<0) simulation.emit(x,y,z,0,-speed,0,count);
+                else simulation.emitSide(x,y,z,dx,dz,speed,wet,count);
+            }
             var waves=WaterClient.WAVES;
             double sx=a.getX()+0.5, sz=a.getZ()+0.5;
             if (Math.abs(waves.level(sx,sz)-(a.getY()+stream.head()))<1.5)
-                waves.push(sx,sz,1.35f,-speed*0.23f);
+                waves.push(sx,sz,1.35f,-speed*wet*0.23f);
         }
     }
 
@@ -174,7 +179,9 @@ final class WaterStreams implements WaterJet.World, NativeWater.Terrain {
         for (var s : nearby) s.map(waves);
         for (var inlet:drains.values()) {
             var a=inlet.stream.intake();
-            waves.withdrawal(a.getX(),a.getY(),a.getZ(),inlet.stream.head(),inlet.stream.speed());
+            float h=inlet.stream.head();
+            waves.withdrawal(a.getX(),a.getY(),a.getZ(),Math.max(1,(int)Math.ceil(h)),
+                    inlet.stream.speed()*Math.min(1,h));
         }
     }
 

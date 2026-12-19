@@ -355,9 +355,25 @@ ends. Keep water rendering enabled to see the falling stream.
    sources. Finite water already in the basin continues to settle. Keep the mod
    installed in worlds containing these blocks.
 
-[![Pressure falling as the tank on the left empties](docs/water/pressure.webp)](docs/water/pressure.mp4?raw=true)
+[![A side opening at three different water levels](docs/water/pressure.webp)](docs/water/pressure.mp4?raw=true)
 
-[Side outlet as the tank empties · MP4 · 60 fps · 1 min 6.5 s](docs/water/pressure.mp4?raw=true)
+[Side outlet at three depths · MP4 · 60 fps · 18 s](docs/water/pressure.mp4?raw=true)
+
+The clip shows three separate runs in the same tank. Each lasts six seconds.
+The starting water depth above the sill is 5 m, then 1 m, then 25 cm.
+
+For a one-block square side opening, Rust integrates the outflow speed over the
+submerged part of the opening. The pressure head comes from the water immediately
+inside the wall. Once the surface falls below the top of the opening, the lower
+part still flows while air occupies the rest. At 25 cm the opening passes one
+eighth as much water per second as at 1 m. The flow can run along a one-block
+sill before it falls.
+
+An enclosed, fully loaded tank with up to 256 source blocks and a side opening
+at floor level uses the finite-volume solver on both sides. The water above
+the inlet falls and neighbouring cells refill it. This conversion persists in
+the saved world. Larger reservoirs and open shorelines use the sparse solver
+below, with whole-block changes in upstream level.
 
 Rust follows shared wet faces between columns across chunk boundaries. It caches
 heights in sparse tiles and walks the frontier in batches. The server checks saved
@@ -376,11 +392,12 @@ open another outlet lower down. Large oceans take time even at high pressure.
 
 [Closing and reopening the bottom outlet · MP4 · 60 fps · 40 s](docs/water/drain.mp4?raw=true)
 
-For a one-block opening, the server accumulates discharge at `0.62 × sqrt(2gh)` m³/s.
-It removes whole sources from the reservoir and tracks the volume in flight. A parcel
-arrives along a ballistic path and enters the impact column over several ticks. Both
-the remaining amount and the arrival time survive a save. A falling jet occupies no
-vanilla flowing-water cells, so it cannot be climbed or collected in midair.
+For a one-block bottom opening the server uses `0.62 × sqrt(2gh)` m³/s at the
+centre of the opening. The sparse solver debits whole sources. The local tank
+solver debits fractions of a source. Each parcel travels to the impact column
+and retains its remaining volume and arrival time across saves. A falling jet
+occupies no vanilla flowing-water cells, so it cannot be climbed or collected
+in midair.
 
 Rust updates the receiving water at 20 Hz. Gravity fills empty space below a cell.
 Water crosses shared faces according to the pressure gradient, horizontal momentum
@@ -395,19 +412,28 @@ dimension per tick. Settled cells wake when their surroundings change. Unloaded
 faces stay closed until the adjacent chunk loads. Water amounts persist in chunk
 data. Local velocities restart from rest after unloading.
 
-Near the player, Rust emits FLIP particles from the aperture and reconstructs the
-stream from their density. The renderer uses surface velocity to advect ripples and
-estimate where a refracted ray leaves the jet. Detached markers become spray.
+Near the player, Rust emits FLIP particles across the wet part of the aperture.
+The solver fills missing velocities on open faces before solving pressure,
+then extends both velocity fields into the narrow band sampled by the particles.
+The renderer reconstructs the stream from particle density and uses surface
+velocity to advect ripples and estimate where a refracted ray leaves the jet. Detached markers become spray.
 Repeated impacts entrain air independently of the wave impulse. Both the CPU and
 compute solvers carry foam across wet faces, spread it and let it decay. Waves,
 spray and foam have a finite rendering range independent of the server drain.
+
+For comparison, the generated shader in Epic's `Grid3D_FLIP_Emitter` has
+velocity extrapolation stages on either side of the pressure solve. Epic lists
+the emitter and the Pool and Hose systems in its [UE 5.9 dependency manifest](https://github.com/UnrealEngine/UnrealEngine/blob/57158df66100894d30bfab1ef1050c8ca62b4707/Engine/Build/Commit.gitdeps.xml#L91324).
+Physics Bruhh uses its own [Rust staggered grid](native/src/water/flip.rs),
+[particle solver](native/src/water/jets.rs) and [discharge model](native/src/water/drain.rs).
 
 ![Aeration and spray at the impact point](docs/water/whitewater.png)
 
 To reproduce the side-outlet test, build an enclosed tank with an internal volume of
 6 × 7 × 5 blocks and an empty 13 × 7 basin with its floor five blocks lower. Open
-one block in the centre of the shared wall at the tank floor. After the jet stops
-and the water settles, the mean depth should be 210 / 91 ≈ 2.31 blocks. Watch for
+one block in the centre of the shared wall at the tank floor. The maximum mean
+depth after transfer is 210 / 91 ≈ 2.31 blocks. Subtract any water left in the
+tank or still in flight before comparing measured volumes. Watch for
 the thin wetting front crossing the floor, then the pool rising across its full width.
 
 To check the receiver and reservoir independently of rendering, run
