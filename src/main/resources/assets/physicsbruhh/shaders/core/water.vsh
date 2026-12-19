@@ -134,7 +134,7 @@ void main() {
         ivec4 encoded = ivec4(h);
         bool surge = info.z >= 512.0;
         vec4 offsets = vec4(encoded & 4095);
-        h = float(bits >> 11) + (surge ? (offsets - 2048.0) / 192.0 : offsets / 4095.0);
+        h = float(bits >> 11) + (surge ? (offsets - 2048.0) / 192.0 : offsets / 2048.0);
         habitat.xyz = mix(mix(biome(encoded.x), biome(encoded.y), v), mix(biome(encoded.w), biome(encoded.z), v), u);
         habitat.w = float(flow >> 16);
         if (kind >= 6) {
@@ -168,6 +168,8 @@ void main() {
             if (kind == 4) { xz = vec2(v, 0);       facing = vec3(0, 0, -1); }
             if (kind == 5) { xz = vec2(1.0 - v, 1); facing = vec3(0, 0,  1); }
             lift = 1.0 - u;
+            float rimHeight = mix(h.x,h.y,v)-float(bits >> 11);
+            if (!surge && rimHeight < 0.999) disc.y = lift;
             if (habitat.w > 0.0) habitat.w -= y - float(bits >> 11);
         }
         vec3 rel = base + vec3(block.x + xz.x, y, block.y + xz.y);

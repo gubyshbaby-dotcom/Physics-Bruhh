@@ -3,6 +3,7 @@ use super::mesh::Mesh;
 const LIMIT: usize = 12288;
 const STREAM: i32 = 0;
 const CREST: i32 = -1;
+const SPILL: i32 = -2;
 const DT: f32 = 1.0 / 40.0;
 
 #[derive(Clone, Copy, Default)]
@@ -87,6 +88,47 @@ impl Jets {
         });
     }
 
+    // A pressure-driven aperture emits a volume Q dt rather than a fixed
+    // number of particles per draw. Sample the contracted cross section and
+    // release times separately, then hand the markers to the normal FLIP grid.
+    fn spill(&mut self, a: &[f32]) -> usize {
+        let v = [a[7], a[8], a[9]];
+        let speed = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        let n = (0.62 * speed * 0.05 * 216.).round() as usize;
+        let before = self.len();
+        let n = n.min(LIMIT - before);
+        let phase = self.clock as f32 * 0.41;
+        for i in 0..n {
+            let time = 0.05 * (i as f32 + random(&mut self.seed)) / n as f32;
+            let angle = 2.399963 * i as f32 + phase;
+            let r = 0.443 * random(&mut self.seed).sqrt();
+            let (sin, cos) = angle.sin_cos();
+            let mut p = Particle {
+                group: SPILL,
+                ..Particle::default()
+            };
+            let mut j = 0;
+            for k in 0..3 {
+                p.p[k] = a[k] + time * v[k];
+                p.v[k] = v[k];
+                if v[k] == 0. {
+                    let radial = if j == 0 { sin } else { cos };
+                    p.p[k] += radial * r;
+                    p.v[k] = -0.48 * r * radial
+                        + 0.22 * (phase + 2. * j as f32).sin()
+                        + 0.42 * (random(&mut self.seed) - 0.5);
+                    j += 1;
+                }
+            }
+            p.p[1] -= 4.905 * time * time;
+            p.v[1] -= 9.81 * time;
+            if p.p.iter().all(|v| v.abs() < 23.) {
+                self.particles.push(p);
+            }
+        }
+        self.len() - before
+    }
+
     /// Stratified equal-mass markers, 2^3 per cell. A positive tag denotes
     /// a conserved volume. Negative tags are the overturning lip of a surge.
     pub fn volume(&mut self, origin: [i32; 3], group: i32, params: &[f32]) -> usize {
@@ -94,6 +136,9 @@ impl Jets {
         if params.is_empty() {
             self.particles.retain(|p| group != 0 && p.group != group);
             return 0;
+        }
+        if group == SPILL {
+            return self.spill(params);
         }
         let [nx, ny, nz] = [3, 4, 5].map(|k| (params[k] * 6.0).round().clamp(1.0, 192.0) as usize);
         let count = nx * ny * nz;
@@ -373,6 +418,7 @@ impl Jets {
                 p.age = p.age.saturating_add(1);
                 (p.group != STREAM || keep || p.age <= 108)
                     && (p.group != CREST || p.age <= 66)
+                    && (p.group != SPILL || p.age <= 96)
                     && (Self::material(cells, p.p, terrain) != -1
                         || Self::displace(cells, p, terrain))
             });

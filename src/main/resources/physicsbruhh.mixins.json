@@ -6,6 +6,7 @@
   "mixins": [
     "BoatMixin",
     "DrainMixin",
+    "DrainChangeMixin",
     "LavaFluidMixin",
     "LavaPlacementMixin"
   ],

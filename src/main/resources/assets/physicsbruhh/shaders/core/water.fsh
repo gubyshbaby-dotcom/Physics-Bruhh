@@ -246,11 +246,17 @@ void main() {
         normal = normalize(normal + vec3(n.y, mist.y, n.z) * (0.145 + 0.16 * habitat.w));
         foam = smoothstep(0.19,1.08,0.93*habitat.w+0.32*n.x+0.14*mist.x-0.13);
         if (foam>0.04) foam*=0.59+0.16*films(q*18.0+0.38*n.yz,footprint*18.0)+0.18*mist.x;
+    } else if (side && habitat.w <= 0.0) {
+        // A wall of a resting pool is a stationary optical interface. Only
+        // close to the moving contact line do we see capillary distortion.
+        float rim = smoothstep(0.72, 0.94, disc.y) * fine;
+        vec3 meniscus = ripple(vec2(p.x+p.y, time*0.28)*3.0, 3072.0);
+        normal = normalize(normal + vec3(0, rim*(0.08+0.035*meniscus.y), 0));
     } else if (side) {
         // A feature at a fixed travel time accelerates down a fall as v = sqrt(2gh).
         float travel = sqrt(0.2 * (habitat.w + 0.15));
         float jet = smoothstep(0.0, 1.5, habitat.w);
-        vec2 q = vec2(p.x + p.y, habitat.w > 0.0 ? 4.2 * (time - travel) : rel.y + float(EyeBlock.y) + time);
+        vec2 q = vec2(p.x + p.y, 4.2 * (time - travel));
         vec3 sheet = ripple(q * vec2(5.0, 0.92), 5120.0);
         vec3 streaks = ripple(q * vec2(21.0, 1.86) + 0.63 * sheet.yz, 21504.0);
         vec3 across = vec3(normal.z, 0, -normal.x);
@@ -373,7 +379,8 @@ void main() {
     vec3 point = mat3(WaterView) * fromCamera;
     float gap = max(0.0, sceneZ(inv, uv) + point.z);
     float lengthInWater = min(30.0, gap * dist / max(-point.z, 0.05));
-    if (side) lengthInWater = min(lengthInWater, current.z > 5.5 ? 0.58 : 1.35);
+    if (current.z > 5.5) lengthInWater = min(lengthInWater, 0.58);
+    else if (side && habitat.w > 0.0) lengthInWater = min(lengthInWater, 1.35);
     if (Mist.w > 0.5) lengthInWater = 0.12;
     if (drop) lengthInWater = 0.075;
     // Snell's law. Keep the unbent sample if the displaced lookup crosses an object in front.

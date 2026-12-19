@@ -37,29 +37,93 @@ final class WaterCheck {
             WaterSurface s = new WaterSurface();
             s.use(rust);
             scenarios(s);
+            s.begin(0,8,0);
+            for (int x=1;x<18;x++) {
+                s.put(x,7.9f,2);
+                s.put(x,7.9f,4);
+            }
+            s.put(17,7.9f,1);
+            s.withdrawal(1,7,2,1,3.13f);
+            s.commit();
+            SimCheck.check("outlet accelerates the connected channel around a bend, dam stays still",
+                    s.flow(2,2,false)<s.flow(16,2,false) && s.flow(16,2,false)<0
+                    && s.flow(17,1,true)>0 && s.flow(2,4,false)==0,"");
             JetCheck.nativeJets(rust);
             plants(rust);
         }
     }
 
     private static void drain() {
-        var grid=new NativeDrain();
-        int centre=NativeDrain.CENTRE;
-        grid.depth(centre,2);
-        grid.depth(centre-1,4);
-        grid.depth(centre-3,10);
-        int donor=grid.plan(0);
-        SimCheck.check("a dry sill isolates the other reservoir", donor==centre-1
-                && grid.parent(donor)==centre && !grid.ready(), "");
-        for (int i=0;i<3;i++) grid.plan(0);
-        SimCheck.check("fractional discharge accumulates to one source", grid.ready(), "");
-        grid.debit();
-        for (int i=0;i<12;i++) grid.plan(4);
-        SimCheck.check("equal heads stop discharge", !grid.ready(), "");
-        grid.bed(centre-1,2);
-        SimCheck.check("a raised shelf disconnects when the water falls below its lip", grid.plan(0)==centre, "");
-        grid.depth(centre,0);
-        SimCheck.check("a closed inlet stops draining", grid.plan(0)<0, "");
+        // Cross zero, negative coordinates, and both edges of the old patch.
+        // The channel is one block deep, so a premature debit could cut it.
+        try (var grid=new NativeDrain(-17,-1)) {
+            int removed=0;
+            boolean gateway=true;
+            for (int tick=0;tick<6000;tick++) {
+                grid.step(true);
+                if (grid.needsChunk()) {
+                    int cx=grid.chunkX(),cz=grid.chunkZ();
+                    gateway &= !grid.ready();
+                    for (int i=0;i<256;i++) {
+                        int x=cx*16+i%16,z=cz*16+i/16;
+                        int depth=z==-1 && Math.abs(x)<=200 ? 1 : z==-3 ? 9 : 0;
+                        grid.column(x,z,0,depth);
+                    }
+                    grid.supply(cx,cz);
+                }
+                if (grid.exhausted()) break;
+                if (grid.ready()) {
+                    if (grid.z()!=-1 || grid.x()==-17 && removed!=400) gateway=false;
+                    grid.debit();
+                    removed++;
+                }
+            }
+            SimCheck.check("drain across 26 chunks without disconnecting the inlet or crossing dry land",
+                    gateway && removed==401 && grid.exhausted(),"transferred "+removed);
+        }
+        try (var grid=new NativeDrain(1,1)) {
+            grid.column(1,1,0,3);
+            grid.column(2,1,2,3);
+            grid.column(3,1,0,6);
+            grid.supply(0,0);
+            grid.step(true);
+            float fast=grid.speed();
+            SimCheck.check("head crosses a submerged sill",grid.x()==3 && !grid.ready() && grid.columns()==3,"");
+            grid.column(2,1,0,0);
+            grid.supply(0,0);
+            grid.step(true);
+            SimCheck.check("placing a dam isolates the pool and reduces discharge",
+                    grid.x()==1 && grid.columns()==1 && grid.speed()<fast,"");
+            for (int t=0;t<3;t++) grid.step(true);
+            SimCheck.check("fractional discharge accumulates to a source",grid.ready(),"");
+            grid.debit();
+            grid.step(false);
+            SimCheck.check("debit removes exactly one level",grid.inletHeight()==2 && !grid.ready(),"");
+        }
+        // A 7×7 pan, two layers and one extra cell under the opening.
+        // Recreate the solver from world columns after every single transfer.
+        // Even a plug on the exact tick of a debit must leave the shaft wet
+        // until all the water on the raised bottom has reached it.
+        int[] height=new int[49];
+        java.util.Arrays.fill(height,3);
+        int delivered=0;
+        for (;delivered<99;delivered++) {
+            try (var grid=new NativeDrain(8,8)) {
+                for (int i=0;i<height.length;i++) {
+                    int bed=i==24 ? 0 : 1;
+                    grid.column(5+i%7,5+i/7,bed,height[i]);
+                }
+                grid.supply(0,0);
+                for (int t=0;t<20 && !grid.ready();t++) grid.step(true);
+                if (!grid.ready() || grid.inletHeight()!=grid.top()) break;
+                int donor=grid.x()-5+7*(grid.z()-5);
+                if (height[donor]!=grid.top()) break;
+                grid.debit();
+                height[donor]--;
+            }
+        }
+        SimCheck.check("reopening a stepped basin after any debit preserves the last wet link",
+                delivered==99 && height[24]==0,"delivered "+delivered);
     }
 
     private static void storm() {

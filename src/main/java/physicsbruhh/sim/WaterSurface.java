@@ -103,6 +103,11 @@ public final class WaterSurface {
         driftZ[p] = vz * 0.45f;
     }
 
+    public void withdrawal(int x,int y,int z,int head,float speed) {
+        if (rust!=null && x>=x0 && x<x0+BLOCKS && z>=z0 && z<z0+BLOCKS)
+            rust.withdrawal(x-x0,z-z0,y+head,head,speed,next,driftX,driftZ);
+    }
+
     /** Zero normal flux at a bank or a drop. Cache the stencil so no neighbour lookups need world data. */
     public void commit() {
         columns = 0;

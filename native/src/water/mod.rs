@@ -204,7 +204,7 @@ pub extern "system" fn Java_physicsbruhh_sim_NativeWater_nVolume(
         if s.iter().any(|a| !a.is_finite() || a.abs() > 48.0) {
             return None;
         }
-        if !s.is_empty() && (s[3..6].iter().any(|d| *d <= 0.0) || group == 0 || group < -1) {
+        if !s.is_empty() && (s[3..6].iter().any(|d| *d <= 0.0) || group == 0 || group < -2) {
             return None;
         }
         let added = j.volume([x, y, z], group, s);

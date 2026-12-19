@@ -81,10 +81,12 @@ public class PhysicsBruhh {
             e.registrar("1").playToClient(GasRules.State.TYPE, GasRules.State.CODEC);
             e.registrar("1").playToClient(GasRules.Blast.TYPE, GasRules.Blast.CODEC);
             e.registrar("1").playToClient(WaterForces.Knock.TYPE, WaterForces.Knock.CODEC);
+            e.registrar("1").playToClient(WaterDrain.Stream.TYPE, WaterDrain.Stream.CODEC);
             e.registrar("1").playToClient(WaterForces.Effect.TYPE, WaterForces.Effect.CODEC);
         });
         // GameRules.registerBoolean puts the rule into the registry itself, so it must not go through a DeferredRegister
         modBus.addListener((RegisterEvent e) -> {
+            e.register(Registries.TICKET_TYPE, Identifier.fromNamespaceAndPath(MODID,"water_transfer"), () -> DrainChunks.TICKET);
             if (e.getRegistryKey().equals(Registries.GAME_RULE)) {
                 physicalGoo = GameRules.registerBoolean(MODID + ":physical_goo", RULE_CATEGORY, true);
                 clearGoo = GameRules.registerBoolean(MODID + ":clear_goo", RULE_CATEGORY, false);

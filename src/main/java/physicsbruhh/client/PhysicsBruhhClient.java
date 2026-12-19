@@ -75,6 +75,7 @@ public class PhysicsBruhhClient {
             e.register(physicsbruhh.GasRules.State.TYPE, (state, context) -> GasClient.onState(state));
             e.register(physicsbruhh.GasRules.Blast.TYPE, (blast, context) -> GasClient.onBlast(blast));
             e.register(physicsbruhh.WaterForces.Knock.TYPE, (hit, context) -> WaterRagdoll.impact(hit));
+            e.register(physicsbruhh.WaterDrain.Stream.TYPE, (flow, context) -> WaterClient.STREAMS.spill(flow));
             e.register(physicsbruhh.WaterForces.Effect.TYPE, (effect, context) -> WaterLab.onEffect(effect));
         });
         modBus.addListener((net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent e) -> e.register(SHAKE));

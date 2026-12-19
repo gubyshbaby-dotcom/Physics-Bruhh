@@ -332,31 +332,55 @@ back the local GPU wave grid.
 
 ![A boat riding the swell during thunder](docs/water/storm.webp)
 
-### Draining a lake into a cave
+### Draining a lake or ocean into a cave
 
-**This changes real blocks. Use a backup or a test world.** The rule is off by default
-and requires the native library on the server.
+**This changes the saved world. Use a backup or a test world.** The rule is off by
+default and requires the native library on the server. Use the same mod build on both
+ends. Keep water rendering enabled to see the falling stream.
 
-1. Run `/gamerule physicsbruhh:drain_water true`. While enabled, neighbouring water
-   sources cannot generate new sources, including in infinite-water farms.
-2. Open a hole in the bottom or side of a reservoir over a lower, open cavity. The
-   vanilla water update starts the transfer. Give the water time to fall. Each full
-   source removed above becomes one full source below. Flowing levels show the stream.
-3. Plug the hole to stop the flow. Run `/gamerule physicsbruhh:drain_water false`
-   to restore normal water renewal. This does not undo the transfer. Neighbours may
-   refill parts of either basin once renewal resumes.
+1. Run `/gamerule physicsbruhh:drain_water true`. While enabled, neighbouring sources
+   cannot replace missing water, including in infinite-water farms. A source on a flat
+   floor no longer clones a shallow skirt of flowing water.
+2. Open a hole in the bottom or side over a lower, open cavity. A one-block sill works
+   if there is a drop immediately outside. A deeper opening produces a faster jet.
+3. Plug the hole to stop the discharge. Water already in flight still lands.
+   `/gamerule physicsbruhh:drain_water false` restores normal renewal. It leaves the
+   transferred water in place. Nearby sources may start to refill gaps again.
 
-![Water leaving a stepped tank and filling the lower chamber](docs/water/drain.webp)
+![Pressure falling as the tank on the left empties](docs/water/pressure.webp)
 
-Rust follows neighbouring columns where their source layers overlap. When a ridge
-emerges, water trapped behind it stays in place. The solver computes discharge from
-the water head. A deeper inlet moves water faster. The server fills reachable low
-cells first, checks the path before moving a source and never forces chunks to load.
-Water below the inlet stays in the reservoir. Each outlet samples at most 129 × 129
-columns and explores up to 131,072 receiving positions. Up to four outlets can run per
-dimension. Transfers pause during a world wave or whirlpool. Unloading the inlet or
-restarting the world ends the job. Reopen the hole to start again. A whole infinite
-ocean beyond the loaded patch is outside this model.
+Rust follows shared wet faces between columns across chunk boundaries. It caches
+heights in sparse tiles and walks the frontier in batches. The server checks saved
+chunk status before requesting a cold chunk. Up to 12 temporary tickets per dimension
+let a drain continue past view distance without requesting new terrain at the coast.
+There is no fixed reservoir radius or receiving cell count. Time and memory grow with
+the explored area. Up to four outlets can run per dimension. New transfers pause
+during a world wave or whirlpool.
+
+To empty an ocean, open the inlet at the bottom and provide enough space below it.
+The drain can reach the connected water in generated terrain. Water below the inlet,
+behind an exposed ridge or in waterlogged blocks stays in place. If the cave fills,
+open another outlet lower down. Large oceans take time even at high pressure.
+
+![Bottom outlet closing and reopening above the receiving pool](docs/water/drain.webp)
+
+The server accumulates fractional discharge at `0.62 × sqrt(2gh)` cubic metres per
+second for a one-block opening. It debits whole sources, tracks their travel time and
+fills reachable low cells first. The world saves outlets and outstanding transfers.
+The server uses a column model and ballistic trajectories. A falling jet occupies no
+vanilla flowing-water cells, so it cannot be climbed or collected with a bucket in midair.
+
+Near the player, Rust emits FLIP particles from the aperture and reconstructs the
+stream from their density. Impacts stir the surface and produce spray. Connected
+surface currents carry foam and floating plants toward the hole. Standing water uses
+shared corner elevations, a tapered shoreline and depth-dependent absorption. Local
+waves and spray have a finite rendering range independent of the server drain.
+
+To check the reservoir independently of rendering, run
+`cargo test --release --locked --lib water::drain` in `native/`. The large-basin
+case removes all 3,151,875 units of a 1,025 × 1,025 × 3 reservoir. It advances
+the volume counter directly to test connectivity. It does not measure Minecraft
+chunk loading or real-time discharge.
 
 ### Floating plants
 

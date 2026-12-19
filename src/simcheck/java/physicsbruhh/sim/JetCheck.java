@@ -64,6 +64,12 @@ final class JetCheck implements WaterJet.World {
                 world.wallHits + " hits");
 
         rust.remove(X, 3, Z, 0);
+        world.hits=0;
+        int slow=rust.volume(X,3,Z,-2,0,1,0,1,1,1,0,0,-3,0,0,0);
+        int fast=rust.volume(X,3,Z,-2,0,1,0,1,1,1,0,0,-6,0,0,0);
+        SimCheck.check("discharge changes FLIP volume with head",slow>0 && Math.abs(fast-2*slow)<=1,"");
+        for (int t=0;t<30;t++) rust.jets(X,3,Z,4,false,basin,world,mesh);
+        SimCheck.check("drain markers fall into the receiving pool and expire",world.hits>0 && rust.particles()==0,"");
         int a = rust.volume(X, 3, Z, 1, -1, 0, 0, 2, 2, 2, 0, 3, 0, 0, 1, 0);
         int b = rust.volume(X, 3, Z, 2, 1, 0, 0, 1, 1, 1, 0, -3, 0, 0, -1, 0);
         int over = rust.volume(X, 3, Z, 3, 0, 0, 0, 6, 6, 6, 0, 0, 0, 0, 0, 0);

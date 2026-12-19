@@ -3,11 +3,14 @@ package physicsbruhh.client;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import java.util.Arrays;
 import net.minecraft.client.renderer.block.BlockAndTintGetter;
+import net.minecraft.client.renderer.BiomeColors;
+import net.minecraft.util.LightCoordsUtil;
 import net.minecraft.client.renderer.block.FluidRenderer;
 import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.SectionPos;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.material.FlowingFluid;
 import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.phys.Vec3;
@@ -15,11 +18,8 @@ import net.neoforged.neoforge.client.event.AddSectionGeometryEvent;
 import net.neoforged.neoforge.client.event.RegisterFluidModelsEvent;
 import physicsbruhh.PhysicsBruhh;
 
-/**
- * Keep the game's face culling, corner heights, light and biome tint. NeoForge calls the custom
- * renderer in SectionCompiler, outside FluidRenderer.tesselate, so we can use the vanilla mesher
- * directly and consume its vertices once. This includes the exposed faces of waterlogged blocks.
- */
+/** Build a connected free surface from water occupancy. The vanilla
+ * tessellator is only used for waterlogged block shapes. */
 final class WaterMesh implements FluidRenderer.Output, VertexConsumer {
     private static final ThreadLocal<WaterMesh> WORK = ThreadLocal.withInitial(WaterMesh::new);
     private static final float[] EMPTY = new float[0];
@@ -49,8 +49,9 @@ final class WaterMesh implements FluidRenderer.Output, VertexConsumer {
                     mesh.bz = pos.getZ() & 15;
                     mesh.corners = 0;
                     int first = mesh.used;
-                    renderer.tesselate(region, pos, mesh, block, state);
-                    if (mesh.used > first) mesh.finishBlock(first, region, pos, state.getFlow(region, pos));
+                    if (block.is(Blocks.WATER)) mesh.pool(region,pos);
+                    else renderer.tesselate(region, pos, mesh, block, state);
+                    if (mesh.used > first) mesh.finishBlock(first, region, pos, state.isSource() ? Vec3.ZERO : state.getFlow(region, pos));
                     if (state.is(Fluids.FLOWING_WATER)) for (int i = first; i < mesh.used; i += 8) mesh.data[i + 2] += 256;
                     return true;
                 } catch (Throwable t) {
@@ -61,6 +62,68 @@ final class WaterMesh implements FluidRenderer.Output, VertexConsumer {
         } catch (Exception e) {
             hooked = false;
             PhysicsBruhh.LOGGER.warn("Water models unavailable, using vanilla water", e);
+        }
+    }
+
+    private static final Direction[] FACES={Direction.UP,Direction.DOWN,Direction.WEST,Direction.EAST,Direction.NORTH,Direction.SOUTH};
+    private final float[] surface=new float[4];
+
+    // Reconstruct from the incident water columns, including a one-block
+    // step. Two cells on different floors encode the same absolute vertex.
+    // A solid wall reflects, while a free shoreline thins out to a film.
+    private float corner(BlockAndTintGetter region,int x,int y,int z) {
+        float sum=0;
+        int wet=0, dry=0;
+        boolean step=false;
+        for (int i=x-1;i<=x;i++) for (int j=z-1;j<=z;j++) {
+            var state=region.getBlockState(sample.set(i,y,j));
+            var water=state.getFluidState();
+            if (water.getType().isSame(Fluids.WATER)) {
+                var above=region.getFluidState(sample.set(i,y+1,j));
+                if (above.getType().isSame(Fluids.WATER)) {
+                    if (!above.isSource() || !water.isSource()) return 1;
+                    sum+=1.9f;
+                    step=true;
+                } else sum+=water.isSource()?0.9f:water.getOwnHeight();
+                wet++;
+            } else if (state.isAir()) {
+                var below=region.getBlockState(sample.set(i,y-1,j));
+                if (below.is(Blocks.WATER) && below.getFluidState().isSource()) {
+                    sum-=0.1f;
+                    step=true;
+                    wet++;
+                } else dry++;
+            }
+        }
+        float h=sum/Math.max(1,wet);
+        if (!step && dry>0) h*=0.08f+0.92f*(wet-1)/3f;
+        return Math.clamp(h,0,1.9f);
+    }
+
+    private void pool(BlockAndTintGetter region,BlockPos p) {
+        int mask=0;
+        for (int k=0;k<FACES.length;k++) {
+            var b=region.getBlockState(sample.setWithOffset(p,FACES[k]));
+            if (b.getFluidState().getType().isSame(Fluids.WATER) || b.isSolidRender()) continue;
+            if (k>=2 && b.isAir() && (mask&1)!=0) {
+                var lower=region.getBlockState(sample.move(Direction.DOWN));
+                if (lower.is(Blocks.WATER) && lower.getFluidState().isSource()) continue;
+            }
+            mask|=1<<k;
+        }
+        if (mask==0) return;
+        if (region.getFluidState(p.above()).getType().isSame(Fluids.WATER)) Arrays.fill(surface,1);
+        else for (int k=0;k<4;k++) surface[k]=corner(region,p.getX()+(k>=2?1:0),p.getY(),p.getZ()+(k==1||k==2?1:0));
+        int tint=BiomeColors.getAverageWaterColor(region,p);
+        int light=LightCoordsUtil.max(LightCoordsUtil.getLightCoords(region,p),LightCoordsUtil.getLightCoords(region,p.above()));
+        for (int kind=0;kind<FACES.length;kind++) {
+            if ((mask&(1<<kind))==0) continue;
+            if (used==data.length) data=Arrays.copyOf(data,used*2);
+            data[used++]=bx | bz<<4 | kind<<8;
+            data[used++]=tint&0xffffff;
+            data[used++]=(light>>4&15)|(light>>16&240);
+            data[used++]=0;
+            for (int k=0;k<4;k++) data[used++]=by+(kind==0 || kind>=2 && k<2 ? surface[CORNERS[kind][k]] : 0);
         }
     }
 
@@ -94,7 +157,7 @@ final class WaterMesh implements FluidRenderer.Output, VertexConsumer {
             data[i + 3] = current | ((kind == 0 ? impact : drop) << 16);
             for (int k = 0; k < 4; k++) {
                 int a = i + 4 + k;
-                int height = Math.round((data[a] - by) * 4095);
+                int height = Math.clamp(Math.round((data[a] - by) * 2048),0,4095);
                 data[a] = (properties[CORNERS[kind][k]] << 12) | height;
             }
         }
@@ -143,7 +206,7 @@ final class WaterMesh implements FluidRenderer.Output, VertexConsumer {
 
     static float height(float[] mesh, int face, int corner) {
         int h = (int) mesh[face + 4 + corner] & 4095;
-        return ((int) mesh[face] >> 11) + (mesh[face+2] >= 512 ? (h-2048)/192f : h/4095f);
+        return ((int) mesh[face] >> 11) + (mesh[face+2] >= 512 ? (h-2048)/192f : h/2048f);
     }
 
     private boolean fullCorner(int start) {

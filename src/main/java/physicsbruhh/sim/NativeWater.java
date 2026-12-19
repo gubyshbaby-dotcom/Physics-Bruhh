@@ -48,6 +48,15 @@ public final class NativeWater implements AutoCloseable {
         return result;
     }
 
+    void withdrawal(int x,int z,float surface,int head,float speed,float[] levels,float[] dx,float[] dz) {
+        var planes=layout.asFloatBuffer();
+        planes.put(levels).put(dx).put(dz);
+        check(nWithdrawal(layout,x,z,surface,head,speed));
+        planes.position(levels.length).get(dx).get(dz);
+    }
+
+    private static native int nWithdrawal(ByteBuffer map,int x,int z,float surface,int head,float speed);
+
     void map(int x, int z, float[] levels, float[] dx, float[] dz) {
         layout.asFloatBuffer().put(levels).put(dx).put(dz);
         check(nMap(handle, x, z, layout));

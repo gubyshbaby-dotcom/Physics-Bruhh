@@ -206,3 +206,85 @@ impl Waves {
         }
     }
 }
+
+// Reconstruct depth-averaged currents on the visible surface. Route equal
+// drawdown from each connected wet column to the aperture. Split the flux
+// over all equally short wet paths, so a channel speeds up where it narrows.
+// This grid only advects foam and floating objects. It never limits the
+// server reservoir or decides which world blocks hold the volume.
+fn withdrawal(map: &mut [f32], root: usize, flux_per_depth: f32, surface: f32) {
+    let (h, flow) = map.split_at_mut(AREA);
+    if !h[root].is_finite() || (h[root] - surface).abs() > 1.5 {
+        return;
+    }
+    let mut order = [0usize; AREA];
+    let mut distance = [usize::MAX; AREA];
+    let mut flux = [0f32; AREA];
+    order[0] = root;
+    distance[root] = 0;
+    let (mut front, mut len) = (0, 1);
+    let links = |p: usize| {
+        let (x, z) = (p % BLOCKS, p / BLOCKS);
+        [
+            p.saturating_sub((x > 0) as usize),
+            p + ((x + 1 < BLOCKS) as usize),
+            p.saturating_sub(BLOCKS * ((z > 0) as usize)),
+            p + BLOCKS * ((z + 1 < BLOCKS) as usize),
+        ]
+    };
+    while front < len {
+        let p = order[front];
+        front += 1;
+        for q in links(p) {
+            if distance[q] == usize::MAX && (h[q] - h[p]).abs() < 0.8 {
+                order[len] = q;
+                len += 1;
+                distance[q] = distance[p] + 1;
+            }
+        }
+    }
+    let share = flux_per_depth / len as f32;
+    for &p in order[1..len].iter().rev() {
+        let near = links(p);
+        let n = near
+            .iter()
+            .filter(|&&q| distance[q] < distance[p] && (h[p] - h[q]).abs() < 0.8)
+            .count();
+        let out = (flux[p] + share) / n as f32;
+        for q in near {
+            if distance[q] >= distance[p] || (h[p] - h[q]).abs() >= 0.8 {
+                continue;
+            }
+            flux[q] += out;
+            let axis = if p.abs_diff(q) == 1 { 0 } else { AREA };
+            let speed = out * (CELL as f32 / 20.);
+            let v = if q > p { speed } else { -speed };
+            flow[axis + p] = (flow[axis + p] + v).clamp(-0.85, 0.85);
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_physicsbruhh_sim_NativeWater_nWithdrawal(
+    env: super::JNIEnv,
+    _: super::JClass,
+    layout: super::JByteBuffer,
+    x: i32,
+    z: i32,
+    surface: f32,
+    head: i32,
+    speed: f32,
+) -> i32 {
+    super::guard(|| unsafe {
+        if (0..BLOCKS as i32).contains(&x) && (0..BLOCKS as i32).contains(&z) {
+            let map = super::floats(&env, &layout)?.get_mut(..3 * AREA)?;
+            withdrawal(
+                map,
+                z as usize * BLOCKS + x as usize,
+                0.62 * speed / head.max(1) as f32,
+                surface,
+            );
+        }
+        Some(0)
+    })
+}

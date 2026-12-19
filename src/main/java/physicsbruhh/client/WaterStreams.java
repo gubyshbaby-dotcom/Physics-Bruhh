@@ -16,6 +16,7 @@ import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
 import physicsbruhh.WaterSource;
+import physicsbruhh.WaterDrain;
 import physicsbruhh.sim.JetMesh;
 import physicsbruhh.sim.NativeWater;
 import physicsbruhh.sim.WaterJet;
@@ -23,6 +24,50 @@ import physicsbruhh.sim.WaterSurface;
 
 /** Couples nearby free streams to the terrain and the shallow-water grid. */
 final class WaterStreams implements WaterJet.World, NativeWater.Terrain {
+    private record Spill(WaterDrain.Stream stream, int seen) {}
+    private final Long2ObjectOpenHashMap<Spill> drains=new Long2ObjectOpenHashMap<>();
+
+    void spill(WaterDrain.Stream stream) {
+        long key=stream.mouth().asLong();
+        var last=drains.get(key);
+        if (last==null || last.stream.speed()!=stream.speed() || last.stream.head()!=stream.head()) WaterClient.remap=true;
+        if (stream.speed()==0) drains.remove(key);
+        else drains.put(key,new Spill(stream,WaterClient.ticks));
+    }
+
+    private void emitDrains(BlockPos eye) {
+        if (drains.isEmpty()) return;
+        var it=drains.values().iterator();
+        while (it.hasNext()) {
+            var inlet=it.next();
+            if (WaterClient.ticks-inlet.seen>15) {it.remove();WaterClient.remap=true;continue;}
+            var stream=inlet.stream;
+            var p=stream.mouth();
+            var a=stream.intake();
+            int dx=p.getX()-a.getX(), dy=p.getY()-a.getY(), dz=p.getZ()-a.getZ();
+            float speed=Math.min(17f,stream.speed());
+            double x=p.getX()+0.5-0.42*dx,y=p.getY()+0.5-0.44*dy,z=p.getZ()+0.5-0.42*dz;
+            if (Math.abs(x-eye.getX())>19 || Math.abs(z-eye.getZ())>19) continue;
+            // A long vertical waterfall may enter the visible simulation
+            // from above the camera. Continue with the speed gained in free fall.
+            if (dy<0 && y>eye.getY()+18 && stream.impact().getY()<eye.getY()+18) {
+                double fall=y-eye.getY()-18;
+                speed=(float)Math.min(17,Math.sqrt(speed*speed+19.62*fall));
+                y-=fall;
+            }
+            if (Math.abs(y-eye.getY())>19) continue;
+            if (WaterClient.rust!=null) {
+                WaterClient.rust.volume(eye.getX(),eye.getY(),eye.getZ(),-2,
+                        (float)(x-eye.getX()),(float)(y-eye.getY()),(float)(z-eye.getZ()),
+                        1,1,1,0,dx*speed,dy*speed,dz*speed,0,0);
+            } else simulation.emit(x,y,z,dx*speed,dy*speed,dz*speed,8);
+            var waves=WaterClient.WAVES;
+            double sx=a.getX()+0.5, sz=a.getZ()+0.5;
+            if (Math.abs(waves.level(sx,sz)-(a.getY()+stream.head()))<1.5)
+                waves.push(sx,sz,1.35f,-speed*0.23f);
+        }
+    }
+
     private record Outlet(double x, double y, double z, float vx, float vy, float vz) {}
     private final ArrayList<PlayerShape.Part> actors = new ArrayList<>();
     private final LongOpenHashSet actorCells = new LongOpenHashSet();
@@ -54,6 +99,7 @@ final class WaterStreams implements WaterJet.World, NativeWater.Terrain {
         // A runtime fallback to Java still needs the original plant and runoff faces.
         for (var section : nearby) section.restore();
         simulation.clear();
+        drains.clear();
         mesh = null;
         level = null;
         nozzles = 0;
@@ -125,6 +171,10 @@ final class WaterStreams implements WaterJet.World, NativeWater.Terrain {
         WaterPlants.collect(nearby, waves);
         if (WaterLab.flood != null) WaterLab.flood.join(nearby);
         for (var s : nearby) s.map(waves);
+        for (var inlet:drains.values()) {
+            var a=inlet.stream.intake();
+            waves.withdrawal(a.getX(),a.getY(),a.getZ(),inlet.stream.head(),inlet.stream.speed());
+        }
     }
 
     private boolean source(BlockPos p) {
@@ -214,6 +264,7 @@ final class WaterStreams implements WaterJet.World, NativeWater.Terrain {
         int local = WaterLab.countJets(eye, running.length - nozzles);
         int total = nozzles + natural.size() + local;
         int amount = Math.min(fast ? 4 : 6, 16 / Math.max(1, total));
+        emitDrains(eye);
         if (total == 0 && particles() == 0) { mesh = null; return; }
         for (var player: level.players()) {
             if (player.isAlive() && !player.isSpectator() && player.blockPosition().closerThan(eye,24))
@@ -246,7 +297,7 @@ final class WaterStreams implements WaterJet.World, NativeWater.Terrain {
             if (rust == null) simulation.step(this);
         }
         Arrays.fill(running, 0, nozzles, null);
-        nozzles = total;
+        nozzles = total+drains.size();
         if (rust != null) {
             rust.retain = WaterClient.choice.equals("flip");
             rust.jets(x, y, z, amount, fast, this, this, mesh);
