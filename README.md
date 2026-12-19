@@ -152,6 +152,10 @@ from the point of impact. By default, ordinary water blocks control swimming, bu
 updates. Enable the [drain rule](#draining-a-lake-or-ocean-into-a-cave) for finite water
 in the receiving basin.
 
+The four water demos were recorded in Minecraft at 960 × 540 and 60 fps without audio.
+Each game tick contributes three rendered frames. Follow the MP4 links below the
+previews to watch each scene at its original speed.
+
 ### Water sandbox
 
 Open `/waterlook lab` while looking across a pool or the sea. The panel leaves the game running.
@@ -331,7 +335,9 @@ renderer adds pitch and roll. The controlling client drives a ridden boat and th
 drives an empty one. Vanilla still controls submersion. The weather model does not read
 back the local GPU wave grid.
 
-![A boat riding the swell during thunder](docs/water/storm.webp)
+[![A boat riding the swell during thunder](docs/water/storm.webp)](docs/water/storm.mp4?raw=true)
+
+[Boat in a thunderstorm · MP4 · 60 fps · 13.5 s](docs/water/storm.mp4?raw=true)
 
 ### Draining a lake or ocean into a cave
 
@@ -349,7 +355,9 @@ ends. Keep water rendering enabled to see the falling stream.
    sources. Finite water already in the basin continues to settle. Keep the mod
    installed in worlds containing these blocks.
 
-![Pressure falling as the tank on the left empties](docs/water/pressure.webp)
+[![Pressure falling as the tank on the left empties](docs/water/pressure.webp)](docs/water/pressure.mp4?raw=true)
+
+[Side outlet as the tank empties · MP4 · 60 fps · 1 min 6.5 s](docs/water/pressure.mp4?raw=true)
 
 Rust follows shared wet faces between columns across chunk boundaries. It caches
 heights in sparse tiles and walks the frontier in batches. The server checks saved
@@ -364,7 +372,9 @@ The drain can reach the connected water in generated terrain. Water below the in
 behind an exposed ridge or in waterlogged blocks stays in place. If the cave fills,
 open another outlet lower down. Large oceans take time even at high pressure.
 
-![Bottom outlet closing and reopening above the receiving pool](docs/water/drain.webp)
+[![Bottom outlet closing and reopening above the receiving pool](docs/water/drain.webp)](docs/water/drain.mp4?raw=true)
+
+[Closing and reopening the bottom outlet · MP4 · 60 fps · 40 s](docs/water/drain.mp4?raw=true)
 
 For a one-block opening, the server accumulates discharge at `0.62 × sqrt(2gh)` m³/s.
 It removes whole sources from the reservoir and tracks the volume in flight. A parcel
@@ -422,7 +432,9 @@ client simulation.
 
 | Quiet swamp | Whirlpool in the same pool |
 | --- | --- |
-| ![Duckweed, flowering lily pads and shoreline reeds](docs/water/swamp.png) | ![Rafts and torn stems spiralling into the vortex](docs/water/plant-vortex.webp) |
+| ![Duckweed, flowering lily pads and shoreline reeds](docs/water/swamp.png) | [![Rafts and torn stems spiralling into the vortex](docs/water/plant-vortex.webp)](docs/water/plant-vortex.mp4?raw=true) |
+
+[Whirlpool pulling plants underwater · MP4 · 60 fps · 7.5 s](docs/water/plant-vortex.mp4?raw=true)
 
 Rust tracks the mod's plants in a moving **64 × 64 block** patch. A 32 × 32 centre uses
 the detailed wave grid. The outer ring reads water levels and currents from cached
