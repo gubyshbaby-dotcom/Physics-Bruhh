@@ -46,6 +46,20 @@ fn column(i: usize) -> usize {
 }
 
 impl Waves {
+    pub(super) fn origin(&self) -> [i32; 2] {
+        self.origin
+    }
+    pub(super) fn surface(&self, x: f32, z: f32) -> Option<(f32, [f32; 2])> {
+        if !(0.0..BLOCKS as f32).contains(&x) || !(0.0..BLOCKS as f32).contains(&z) {
+            return None;
+        }
+        let i = z as usize * BLOCKS + x as usize;
+        // The foam transport grid measures drift in quarter-cells per tick.
+        self.rest[i]
+            .is_finite()
+            .then(|| (self.rest[i], self.drift[i].map(|d| d * 20. / CELL as f32)))
+    }
+
     pub fn clear(&mut self) {
         self.grid.fill(State::default());
     }

@@ -32,6 +32,8 @@ final class FloodSurface {
         z0 = origin.getZ() - WIDTH/2;
     }
 
+    float seaLevel() {return y0 + 1;}
+
     boolean contains(BlockPos p) {
         return index(p.getX(), p.getZ()) >= 0 && p.getY() > y0 && p.getY() <= y0+9;
     }

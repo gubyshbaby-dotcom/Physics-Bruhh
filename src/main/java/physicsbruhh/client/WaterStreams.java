@@ -49,6 +49,8 @@ final class WaterStreams implements WaterJet.World, NativeWater.Terrain {
     int quads() { return mesh == null ? 0 : mesh.quads; }
 
     void reset() {
+        // A runtime fallback to Java still needs the original plant and runoff faces.
+        for (var section : nearby) section.restore();
         simulation.clear();
         mesh = null;
         level = null;
@@ -115,6 +117,7 @@ final class WaterStreams implements WaterJet.World, NativeWater.Terrain {
             }
         }
         if (!hidden.isEmpty()) for (var s : nearby) filter(s);
+        WaterPlants.collect(nearby, waves);
         if (WaterLab.flood != null) WaterLab.flood.join(nearby);
         for (var s : nearby) s.map(waves);
     }
@@ -273,6 +276,7 @@ final class WaterStreams implements WaterJet.World, NativeWater.Terrain {
     }
 
     @Override public void impact(double x, double y, double z, float speed, boolean pool) {
+        if (pool) WaterPlants.impact(x,y,z,speed);
         if (pool && hits++ < 10) WaterClient.WAVES.push(x, z, 0.59f + 0.062f * speed, -0.37f * speed);
         if (speed > 3 && spray < 2) {
             spray++;

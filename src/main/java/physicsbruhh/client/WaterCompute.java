@@ -94,6 +94,13 @@ final class WaterCompute implements AutoCloseable {
         } catch (Throwable t) { fail(t); return null; }
     }
 
+    static int depthByte(BlockPos.MutableBlockPos pos, int wx, int wz, float top) {
+        int base = (int) Math.floor(top - 0.002f);
+        int k = 0;
+        while (k < 7 && WaterClient.world.getFluidState(pos.set(wx, base - k, wz)).getType().isSame(Fluids.WATER)) k++;
+        return Math.clamp(Math.round((top - base + k - 1) * 40), 4, 255);
+    }
+
     private void depthMap() {
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
         map.clear();
@@ -101,10 +108,7 @@ final class WaterCompute implements AutoCloseable {
             int wx = SURFACE.x() + i, wz = SURFACE.z() + j;
             float top = SURFACE.level(wx, wz);
             if (!Float.isFinite(top)) { map.putInt(0); continue; }
-            int base = (int) Math.floor(top - 0.002f);
-            int k = 0;
-            while (k < 7 && WaterClient.world.getFluidState(pos.set(wx, base - k, wz)).getType().isSame(Fluids.WATER)) k++;
-            int depth = Math.clamp(Math.round((top - base + k - 1) * 40), 4, 255);
+            int depth = depthByte(pos, wx, wz, top);
             map.put((byte) depth).put((byte) (128 + Math.round((top - SURFACE.y()) * 4)))
                     .put((byte) (128 + Math.round(SURFACE.flow(i, j, false) * 127)))
                     .put((byte) (128 + Math.round(SURFACE.flow(i, j, true) * 127)));

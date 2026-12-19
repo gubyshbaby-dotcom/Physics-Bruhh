@@ -64,6 +64,7 @@ final class WaterClient {
         WAVES.use(null);
         if (rust != null) { rust.close(); rust = null; }
         SPRAY.clear();
+        WaterPlants.reset();
         STREAMS.reset();
         remap = true;
         ticks = impacts = 0;
@@ -132,6 +133,7 @@ final class WaterClient {
             if (WAVES.columns() != 0) disturb(level);
             SPRAY.tick(level, WAVES);
             WAVES.tick();
+            WaterPlants.tick(rust);
             stepMs += ((System.nanoTime() - start) / 1e6f - stepMs) * 0.1f;
         } catch (Throwable t) {
             if (rust != null && (t instanceof LinkageError || t instanceof IllegalStateException)) fallback(t);
@@ -144,6 +146,7 @@ final class WaterClient {
         nativeFailed = true;
         WAVES.use(null);
         if (rust != null) { rust.close(); rust = null; }
+        WaterPlants.reset();
         STREAMS.reset();
         remap = true;
     }
@@ -183,6 +186,7 @@ final class WaterClient {
             if (WAVES.level(x, z) != falls[k + 1]) continue;
             float speed = falls[k + 3];
             WAVES.push(x, z, 0.46f + speed * 0.14f, -0.75f - speed * 0.85f);
+            WaterPlants.impact(x, falls[k + 1], z, speed * 4.4f);
             if (i == 0 && ticks % 3 == 0) SPRAY.splash(x, falls[k + 1], z, 0.35f, speed * 0.75f);
         }
         int count = 0;
@@ -197,12 +201,14 @@ final class WaterClient {
             if (down > 0.16f && e.yo >= surface && y < surface) {
                 float strength = Math.min(5, down * (2 + 3 * width));
                 WAVES.push(x, z, 0.52f + width * 0.65f, -strength);
+                WaterPlants.impact(x, surface, z, down * 20);
                 SPRAY.splash(x, surface, z, width, strength);
                 impacts++;
             } else if (y + e.getBbHeight() > surface && speed > 0.018f) {
                 // A bow wave in front and a hollow behind the moving body, including boats.
                 float push = Math.min(2.4f, speed * (2 + width * 2));
                 float r = 0.36f + 0.48f * width;
+                WaterPlants.impact(x + dx, surface, z + dz, speed * 20);
                 WAVES.push(x + dx, z + dz, r, push);
                 WAVES.push(x - dx, z - dz, r, -push);
             } else continue;
@@ -237,6 +243,8 @@ final class WaterClient {
                 "  FLIP 3D%s · %d MAC · %.4f → %.4f", choice.equals("flip") ? "+" : "",
                 rust.activeCells(), rust.divergence(), rust.residual())));
         else if (choice.equals("flip")) result.append(FluidLab.label("flipMissing"));
+        if (WaterPlants.tracked > 0) result.append(Component.translatable("commands.physicsbruhh.water.plants",
+                WaterPlants.torn, WaterPlants.swallowed));
         return result;
     }
 

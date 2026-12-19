@@ -68,6 +68,7 @@
   "commands.physicsbruhh.water.pack": "The active shader pack draws water",
   "commands.physicsbruhh.water.unavailable": "Custom water unavailable. See the log for details.",
   "commands.physicsbruhh.water.info": "Water %s · %s columns · %s drops · %s outlets · %s particles · %s visible faces · %s ms per simulation tick (CPU)",
+  "commands.physicsbruhh.water.plants": " · %s plants uprooted · %s pulled under",
   "waterlab.physicsbruhh.title": "Water sandbox",
   "waterlab.physicsbruhh.jet": "Jet",
   "waterlab.physicsbruhh.pair": "Collision",

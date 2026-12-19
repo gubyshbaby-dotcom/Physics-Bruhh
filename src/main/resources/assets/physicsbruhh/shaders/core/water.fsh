@@ -69,7 +69,7 @@ float border(vec2 uv) {
 
 // Short, exponentially spaced screen-space reflection ray. Reject foreground discontinuities
 // and fade to the environment where the reflected object is outside the picture.
-vec3 reflected(mat4 inv, vec3 point, vec3 dir, vec3 environment) {
+vec4 reflected(mat4 inv, vec3 point, vec3 dir, float roughness) {
     float stepSize = 0.12;
     float t = stepSize;
     for (int i = 0; i < 9; i++) {
@@ -90,15 +90,39 @@ vec3 reflected(mat4 inv, vec3 point, vec3 dir, vec3 environment) {
             vec3 hit = point + dir * hi;
             uv = projectUV(hit);
             float confidence = border(uv) * (1.0 - smoothstep(0.12, 0.38 + 0.12 * stepSize, abs(-hit.z - sceneZ(inv, uv))));
-            vec3 colour = texture(SceneSampler, uv).rgb;
-            return mix(environment, colour * colour, confidence * 0.93);
+            // Fade before the last ray step. A small projected cone filters
+            // distant silhouettes on rough water without blurring the bed.
+            confidence *= 1.0 - smoothstep(6.0, 13.0, hi);
+            vec2 tap = vec2(0.64,1.0) * min(2.4, roughness*hi*55.0/max(-hit.z,0.5))
+                    / vec2(textureSize(SceneSampler,0));
+            vec3 c = texture(SceneSampler,uv).rgb;
+            vec3 a = texture(SceneSampler,uv+tap).rgb;
+            vec3 b = texture(SceneSampler,uv-tap).rgb;
+            return vec4(0.5*c*c+0.25*(a*a+b*b), confidence);
         }
         stepSize *= 1.62;
         t += stepSize;
     }
-    return environment;
+    return vec4(0.0);
 }
 #endif
+
+// Single-scattering GGX for the sun disc. Smith masking limits the
+// elongated path of reflected light at grazing angles. Work in linear light.
+float sunDisc(vec3 N, vec3 V, vec3 L, float nv, float alpha) {
+    float nl = max(dot(N,L),0.0);
+    if (nl <= 0.0) return 0.0;
+    vec3 H = normalize(V + L);
+    float nh = clamp(dot(N,H),0.0,1.0);
+    float vh = clamp(dot(V,H),0.0,1.0);
+    float f = 0.0204+0.9796*pow(1.0-vh,5.0);
+    float a2 = alpha*alpha;
+    float den = (a2-1.0)*nh*nh+1.0;
+    float D = a2 / (3.141593*den*den);
+    float masking = nl*sqrt(a2+(1.0-a2)*nv*nv) + nv*sqrt(a2+(1.0-a2)*nl*nl);
+    float radiance = 0.21*f*D*nl / max(0.001,2.0*masking);
+    return radiance/(1.0+0.34*radiance);
+}
 
 // Film at the boundary between air cells. Fade subpixel bubbles to their
 // mean coverage. White water is a mixture of films, entrained air and holes.
@@ -161,7 +185,35 @@ void main() {
     vec3 light = sample_lightmap(Sampler2, ivec2(vec2(current.w, waterTint.a) * 240.0 + 0.5)).rgb;
     float fog = max(smoothstep(Ranges.x,Ranges.y,dist),smoothstep(Ranges.z,Ranges.w,max(abs(fromCamera.y),length(fromCamera.xz))));
     if (current.z>6.5) {
-        vec3 leaf=marshPlant(disc,current.y,current.z>7.5);
+        vec3 leaf;
+        if (current.z>8.5) {
+            // Several fronds per floating raft. Use a seed-relative frame so
+            // the small leaves travel and turn with the simulated centre.
+            vec2 q=disc+current.x*57.0;
+            vec3 cluster=ripple(3.0*q,256.0);
+            float edge=length(disc*vec2(0.92,1.17))+0.79*(cluster.x-0.5);
+            vec2 cell=q*(8.0+4.0*current.x)+0.65*cluster.yz;
+            // Search the closest four jittered centres. Leaves can straddle
+            // cell edges, so a moving raft has neither clipped tips nor rows.
+            if (edge>1.0) discard;
+            vec2 base=floor(cell-0.5);
+            float best=1.0, s=0.0;
+            for (int j=0; j<2; ++j) for (int i=0; i<2; ++i) {
+                vec2 id=base+vec2(i,j);
+                float hue=hash(id+41.23);
+                vec2 jitter=vec2(hash(id),hash(id+37.8))-0.5;
+                vec2 local=cell-id-0.5-0.84*jitter;
+                local.y+=0.7*local.x*jitter.x;
+                local.y*=1.24;
+                float r=0.24+0.29*hue;
+                float d=dot(local,local)/(r*r);
+                if (d<best) { best=d; s=hue; }
+            }
+            if (best>=1.0 || edge>0.71+0.28*s) discard;
+            leaf=mix(vec3(0.155,0.25,0.07),vec3(0.44,0.54,0.17),s);
+            leaf*=(0.80+0.28*cluster.x)*(1.08-0.17*best);
+        } else leaf=marshPlant(disc,current.y,current.z>7.5);
+        leaf*=exp(-habitat.w*vec3(3.2,1.8,1.4));
         fragColor=vec4(mix(leaf*light,Mist.rgb,fog),1.0);
         return;
     }
@@ -170,6 +222,8 @@ void main() {
     float cold = 1.0 - smoothstep(0.02, 0.48, habitat.y);
     float sea = habitat.z;
     float foam = 0.0;
+    float crestLight = 0.0;
+    float shoreEnergy = 0.0;
     float footprint=max(length(dFdx(fromCamera)),length(dFdy(fromCamera)));
     float motion = length(current.xy);
     bool drop = current.z < -0.5;
@@ -201,6 +255,8 @@ void main() {
     } else if (current.z < 0.5) {
         vec3 wind = swell(p, habitat.xyz);
         vec2 slope = sky * wind.yz;
+        crestLight = sea * smoothstep(0.045,0.26,wind.x);
+        if (disc.x>0.5) crestLight = max(crestLight,smoothstep(0.8,5.5,disc.y));
         vec2 uv = (rel.xz - Grid.xz) / float(EyeBlock.w);
         float effect = gridBlend(rel, uv);
         if (effect > 0.0) {
@@ -222,11 +278,13 @@ void main() {
             }
             vec3 detail = ripple(p * 11.0 + vec2(0.71, -1.2) * time, 11264.0);
             float roughness = (0.25 + 0.75 * sky) * (1.0 - 0.65 * sediment) + 0.4 * sea;
-            slope += fine * max(roughness, motion) * (0.062 * cap.yz + 0.032 * detail.yz);
+            float resolved = 1.0-smoothstep(0.018,0.085,footprint);
+            slope += fine * max(roughness, motion) * (0.052 * cap.yz + 0.032 * detail.yz * resolved);
             // Whitecaps occur on steep crests. A fast current or the foot of a fall entrains air.
-            float crest = smoothstep(0.16,0.29,wind.x)*sea*sky;
+            float crest = smoothstep(0.14,0.27,wind.x)*sea*sky;
+            shoreEnergy = fine*sky*max(sea*(0.39+0.45*cap.x+0.30*crest),min(1.0,motion+foam));
             float aeration = motion*(0.10+0.60*steepness)+0.28*sqrt(habitat.w);
-            float froth = min(1.0,0.85*foam+fine*(0.58*crest+aeration));
+            float froth = min(1.0,0.93*foam+fine*(0.82*crest+aeration));
             if (disc.x>0.5) {
                 float breaker=smoothstep(1.5,5.5,disc.y);
                 froth=min(1.0,0.68*froth+0.32*breaker);
@@ -247,7 +305,9 @@ void main() {
                 float cover=smoothstep(0.39,0.85,froth+0.63*(air-0.5)+0.53*(patchNoise.x-0.5)+0.31*(voids-0.5));
                 float lace=films(tide*16.0+1.4*drift+0.48*patchNoise.yz,16.0*footprint);
                 float fineAir=ripple(tide*49.0+0.9*patchNoise.yz,50176.0).x;
-                foam=clamp(cover*(0.39+0.13*lace+0.31*fineAir)+lace*froth*(1.0-cover)*0.07,0.0,0.94);
+                float torn = smoothstep(0.20,0.59,voids+0.29*fineAir+0.32*(froth-0.68));
+                float skin = mix(0.16+0.51*lace,0.67+0.20*fineAir+0.13*lace,torn);
+                foam=clamp(cover*skin+lace*froth*(1.0-cover)*0.14*smoothstep(0.12,0.61,cover),0.0,0.98);
                 normal+=vec3(detail.y,0,detail.z)*foam*0.16;
             }
         }
@@ -258,7 +318,16 @@ void main() {
     float fresnel = 0.0204 + 0.9796 * pow(1.0 - nv, 5.0);
     if (Mist.w > 0.5) fresnel = mix(1.0, fresnel, smoothstep(0.63, 0.69, nv));
     vec3 mirror = reflect(-V, normal);
-    vec3 env = mix(Mist.rgb, Sky.rgb, smoothstep(0.0, 0.48, mirror.y));
+    vec3 L = vec3(Sun.xy,0.0);
+    float grazing = 1.0-smoothstep(0.0,0.50,mirror.y);
+    float lowSun = (1.0-smoothstep(0.04,0.53,Sun.y))*smoothstep(0.11,0.42,Sun.z);
+    vec3 source = mix(vec3(1.0,0.96,0.87),vec3(1.0,0.49,0.19),lowSun);
+    float glint = max(0.0,dot(mirror,L));
+    float rough = 0.028+0.012*sea+0.042*min(1.0,motion)+0.085*foam
+            + 0.044*smoothstep(0.025,0.24,footprint);
+    vec3 env = mix(Sky.rgb*0.89,Mist.rgb,grazing);
+    env += source*Sun.z*(0.09+0.20*lowSun)*pow(glint,14.0);
+    float visibility = sky * (1.0-Mist.w);
     // Bulk scattering colour and spectral extinction per block. Suspended matter absorbs
     // blue light first in marshes. Clear seawater loses red first, exposing turquoise shallows.
     vec3 tint = mix(vec3(0.056, 0.19, 0.21), vec3(0.016, 0.114, 0.19), sea);
@@ -310,6 +379,16 @@ void main() {
         extinction+=air*vec3(0.32,0.19,0.15);
         scatter+=air*vec3(0.026,0.075,0.082)*light*light;
     }
+    // Only actual intersections of moving water with the scene can
+    // gather a thin rim of foam. Break it into islands along the bank.
+    if (shoreEnergy>0.1 && lengthInWater<1.10 && Mist.w<0.5) {
+        vec3 swash = ripple(p*2.75+vec2(0.26,-0.35)*time,2816.0);
+        float edge = 1.0-smoothstep(0.015,0.21+0.88*swash.x,lengthInWater);
+        vec2 q = p*19.0+0.81*swash.yz-current.xy*0.65;
+        float teeth = ripple(q+0.45*time,19456.0).x;
+        float skirt = smoothstep(0.49,1.10,edge*shoreEnergy*1.28+0.48*teeth);
+        foam=max(foam, skirt*(0.55+0.36*films(q,19.0*footprint)));
+    }
     vec3 transmission = exp(-extinction * lengthInWater);
     vec3 transmitted = background * background;
     if (!drop && !side && Mist.w < 0.5 && lengthInWater < 10.0 && fine > 0.0 && sky > 0.1) {
@@ -322,13 +401,18 @@ void main() {
     }
     body = mix(scatter, transmitted, transmission);
     if (fresnel > 0.045 && dist < 48.0 && !drop) {
-        reflection = mix(reflection, reflected(inv, point, mat3(WaterView) * mirror, reflection),
-                         smoothstep(0.045, 0.11, fresnel) * (1.0 - smoothstep(30.0, 48.0, dist)));
+        vec4 hit = reflected(inv,point,mat3(WaterView)*mirror,rough);
+        float weight = hit.a*smoothstep(0.045,0.11,fresnel)*(1.0-smoothstep(30.0,48.0,dist));
+        reflection = mix(reflection,hit.rgb,weight);
+        visibility *= 1.0-weight;
     }
 #endif
-    float glint = clamp(dot(mirror, vec3(Sun.xy, 0)), 0.0, 1.0);
-    vec3 spec = vec3(1.0, 0.93, 0.79) * Sun.z * sky * (1.0 - Mist.w)
-            * (0.075 * pow(glint, 92.0) + 1.35 * pow(glint, 1400.0));
+    float sun = Sun.z * visibility;
+    vec3 spec = source * sun * (sunDisc(normal,V,L,nv,rough)+0.042*pow(glint,78.0));
+    // Forward scattering through the thin upper part of a breaking crest.
+    float back = max(0.0,dot(-V,L));
+    body += source * vec3(0.053,0.31,0.26) * sun * crestLight
+          * (0.12+0.88*pow(back,4.0)) * (1.0-0.7*sediment);
     if (current.z > 5.5) {
         // The background copy predates water. At grazing angles a jet reflects the sky
         // and entrained air scatters light, even when looking down toward the bed.
@@ -336,20 +420,7 @@ void main() {
         fresnel = max(fresnel, sky * (0.087 + 0.12 * habitat.w));
     }
     vec3 colour = mix(body, reflection, fresnel) + spec;
-    colour = mix(colour, light * light * vec3(0.78, 0.91, 0.96), foam);
-    if (sediment>0.68 && current.z>=0.0 && current.z<0.5 && motion<0.42 && dist<24.0) {
-        // Small islands of duckweed drift on the capillary ripples.
-        vec2 drift = p - 0.13*current.xy*sin(0.85*time) + 0.016*normal.xz;
-        float cover=ripple(drift*0.71,727.04).x + 0.29*ripple(drift*3.0,3072.0).x;
-        vec2 cell=mat2(22.0,16.0,-16.0,22.0)*drift;
-        cell+=0.62*ripple(drift*6.0,6144.0).yz;
-        float s=hash(floor(cell));
-        vec2 local=fract(cell)-0.5 + 0.48*(vec2(s,hash(floor(cell)+31.3))-0.5);
-        local.y*=1.17;
-        float mask=1.0-smoothstep(0.08+0.12*s,0.32+0.09*s+min(0.11,footprint*6.0),length(local));
-        float patch=smoothstep(0.71,0.92,cover+0.16*(s-0.5))*smoothstep(0.68,0.88,sediment);
-        vec3 leaf=mix(vec3(0.16,0.23,0.04),vec3(0.46,0.56,0.16),s)*light;
-        colour=mix(colour,leaf*leaf,patch*mix(mask,0.43,smoothstep(0.012,0.04,footprint))*(1.0-foam)*(1.0-smoothstep(0.15,0.4,motion))*(1.0-smoothstep(18.0,24.0,dist)));
-    }
+    vec3 frothLight = vec3(0.53,0.65,0.73)+source*sun*(0.15+0.27*max(0.0,dot(L,normal)));
+    colour = mix(colour,light*light*frothLight,foam);
     fragColor = vec4(mix(sqrt(max(colour, vec3(0))), Mist.rgb, fog), alpha);
 }

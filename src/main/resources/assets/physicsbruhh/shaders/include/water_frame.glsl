@@ -29,7 +29,15 @@ vec3 swell(vec2 p, vec3 water) {
     a *= 1.0 - 0.84 * water.x;
     vec4 s = sin(phase);
     vec4 grad = a * cos(phase) * (1.0 + 0.62 * s);
-    return vec3(dot(a, s + 0.31 * (s * s - 0.5)), dot(kx, grad), dot(kz, grad));
+    vec3 swellField = vec3(dot(a, s + 0.31 * (s * s - 0.5)), dot(kx, grad), dot(kz, grad));
+    // Short, crossing wind seas. Keep height and shading in phase, including
+    // at a 1024-block wrap. Dispersion follows omega = sqrt(g * |k|).
+    const vec3 sx = vec3(584, 814, 375) * (6.2831853 / 1024.0);
+    const vec3 sz = vec3(268, -332, 1085) * (6.2831853 / 1024.0);
+    vec3 chop = sx*p.x + sz*p.y - Offset.w*vec3(6.22,7.27,8.31);
+    vec3 b = vec3(0.012,0.008,0.005) * (0.32+0.68*water.z) * (1.0-0.77*water.x);
+    vec3 dg = b*cos(chop);
+    return swellField + vec3(dot(b,sin(chop)),dot(sx,dg),dot(sz,dg));
 }
 
 float heightOf(vec4 sampleValue) {

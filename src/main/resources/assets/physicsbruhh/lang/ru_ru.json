@@ -68,6 +68,7 @@
   "commands.physicsbruhh.water.pack": "Воду рисует активный шейдер-пак",
   "commands.physicsbruhh.water.unavailable": "Новая вода недоступна. Подробности в журнале игры.",
   "commands.physicsbruhh.water.info": "Вода %s · %s столбцов · %s капель · %s источников · %s частиц · %s видимых граней · %s мс на такт симуляции (ЦП)",
+  "commands.physicsbruhh.water.plants": " · Вырвано растений %s · Затянуло под воду %s",
   "waterlab.physicsbruhh.title": "Песочница воды",
   "waterlab.physicsbruhh.jet": "Струя",
   "waterlab.physicsbruhh.pair": "Навстречу",

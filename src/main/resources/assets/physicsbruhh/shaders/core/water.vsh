@@ -22,6 +22,51 @@ float normalComponent(int packedValues, vec2 st) {
     return mix(mix(n.x,n.y,st.y),mix(n.w,n.z,st.y),st.x);
 }
 
+// A single clump can contain several crossed reed blades or a lily and its
+// flowers. All layers share a centre and follow the same submerged stem.
+void vegetation(vec2 st, vec3 centre, int species, float tag, float angle,
+                vec2 bend, float depth, float fallen, int light, vec3 profile) {
+    float seed=fract(tag);
+    float layer=floor(tag);
+    vec2 local=st*2.0-1.0;
+    float a=angle+(species==1 ? layer*2.09 : 0.0);
+    vec2 axis=vec2(cos(a),sin(a));
+    mat2 rotation=mat2(axis,vec2(-axis.y,axis.x));
+    float radius=0.18 + 0.155*fract(seed*17.53);
+    vec2 offset=rotation*local*radius;
+    float above=0.014+0.016*dot(local,local);
+    if (species==1) {
+        float length=0.48+0.46*fract(seed*137.1);
+        vec2 down=vec2(-sin(angle),cos(angle));
+        offset=axis*local.x*mix(0.36,0.19,fallen);
+        offset+=length*st.y*mix(0.50*st.y*bend,down,fallen);
+        offset.x+=0.085*st.y*st.y*sin(a+Offset.w*1.6)*(1.0-fallen);
+        above=mix(st.y*length-0.07,0.033+0.025*st.y,fallen);
+    } else if (species==2) {
+        offset=rotation*local*(0.25+0.45*seed);
+        above=0.012;
+    } else if (layer>0.0) {
+        float scale=layer<1.5 ? 0.46 : 0.31;
+        offset=rotation*(scale*local-vec2(0.13,0.07))*radius;
+        above=0.035+0.026*(layer-1.0)+radius*length(local)*(0.08+0.13*layer);
+    }
+    vec3 leaf=centre+vec3(offset.x,0,offset.y);
+#ifdef WATER_CUT
+    vec2 uv=(leaf.xz-Grid.xz)/float(EyeBlock.w);
+    float wave=Grid.w<0.0 ? 0.0 : gridBlend(leaf,uv)*heightOf(texture(WaterWaves,uv));
+    float fade=1.0-smoothstep(12.0,17.0,length(leaf+Offset.xyz));
+    leaf.y+=fade*(wave+swell(worldPhase(leaf),profile).x*Sky.a);
+#endif
+    leaf.y+=above-depth;
+    disc=local;
+    facing=vec3(0,1,0);
+    habitat=vec4(profile,depth);
+    current=vec4(seed,tag,float(7+species),float(light & 15)/15.0);
+    waterTint=vec4(0,0,0,float(light >> 4)/15.0);
+    fromCamera=leaf+Offset.xyz;
+    gl_Position=ProjMat*WaterView*vec4(fromCamera,1);
+}
+
 void main() {
     int face = gl_VertexIndex / 4, k = gl_VertexIndex % 4;
     vec2 st = vec2(k >= 2 ? 1.0 : 0.0, (k == 1 || k == 2) ? 1.0 : 0.0);
@@ -31,6 +76,17 @@ void main() {
     st = (st + vec2(cut % WATER_CUT, cut / WATER_CUT)) / float(WATER_CUT);
 #endif
     vec4 root = texelFetch(WaterMesh, 0);
+    if (root.w < 0.0) {
+        int begin=1+4*face;
+        vec4 pt=texelFetch(WaterMesh,begin);
+        vec4 pose=texelFetch(WaterMesh,begin+1);
+        vec4 properties=texelFetch(WaterMesh,begin+2);
+        vec4 last=texelFetch(WaterMesh,begin+3);
+        vec3 centre=mix(last.xyz,pt.xyz,root.x)+vec3(Grid.x,-float(EyeBlock.y),Grid.z);
+        vegetation(st,centre,int(properties.x),pt.w,mix(last.w,pose.x,root.x),
+                   pose.yz,pose.w,properties.w,int(properties.y),biome(int(properties.z)<<12));
+        return;
+    }
     if (root.w > 0.0) {
         // Indexed surface net. All positions, normals and aeration come from the simulated fluid.
         int vertex = int(root.w) + 2 * int(texelFetch(WaterMesh, 1 + face)[k]);
@@ -73,45 +129,13 @@ void main() {
         habitat.xyz = mix(mix(biome(encoded.x), biome(encoded.y), v), mix(biome(encoded.w), biome(encoded.z), v), u);
         habitat.w = float(flow >> 16);
         if (kind >= 6) {
-            // Plants are bent, subdivided geometry in the near field. Their
-            // roots follow the same displaced surface as the water below.
-            float seed = fract(info.y);
-            float layer = floor(info.y);
-            float a = 6.2831853 * seed + (kind==7 ? layer*2.09 : 0.0);
-            vec2 axis = vec2(cos(a),sin(a));
-            vec2 local = st*2.0-1.0;
-            vec2 centre = vec2(0.5) + 0.13*vec2(sin(seed*61.0),cos(seed*42.0));
-            vec2 drift = (vec2(flow & 255,(flow>>8)&255)-128.0)/127.0;
-            float radius = 0.18 + 0.155*fract(seed*17.53);
-            vec2 at = centre + mat2(axis,vec2(-axis.y,axis.x))*local*radius;
-            float above = 0.014+0.016*dot(local,local);
-            if (kind == 7) {
-                at = centre + axis*local.x*0.36;
-                above = st.y*(0.48+0.46*fract(seed*137.1))-0.07;
-                at.x += 0.085*st.y*st.y*sin(a+Offset.w*1.6);
-            } else {
-                if (layer>0.0) {
-                    float scale = layer<1.5 ? 0.46 : 0.31;
-                    at = centre + mat2(axis,vec2(-axis.y,axis.x))*(scale*local-vec2(0.13,0.07))*radius;
-                    above=0.035+0.026*(layer-1.0)+radius*length(local)*(0.08+0.13*layer);
-                }
-                at += 0.035*drift*sin(Offset.w*1.5+a) + 0.01*axis*sin(Offset.w*1.1+a);
-            }
-            vec3 leaf = base + vec3(block.x+at.x, mix(mix(h.x,h.y,at.y),mix(h.w,h.z,at.y),at.x), block.y+at.y);
-            vec2 uv = (leaf.xz-Grid.xz)/float(EyeBlock.w);
-            float wave = Grid.w < 0.0 ? 0.0 : gridBlend(leaf,uv)*heightOf(texture(WaterWaves,uv));
-            float fade = 1.0 - smoothstep(12.0,17.0,length(leaf+Offset.xyz));
-#ifdef WATER_CUT
-            leaf.y += above + fade*(wave + swell(worldPhase(leaf),habitat.xyz).x*Sky.a);
-#else
-            leaf.y += above;
-#endif
-            disc = local;
-            facing = vec3(0,1,0);
-            current = vec4(seed,info.y,float(kind+1),float(light & 15)/15.0);
-            waterTint = vec4(0,0,0,float(light >> 4)/15.0);
-            fromCamera = leaf + Offset.xyz;
-            gl_Position = ProjMat*WaterView*vec4(fromCamera,1);
+            // Distant vegetation and fallback without a native library.
+            float seed=fract(info.y);
+            vec2 at=vec2(0.5)+(kind==7 ? 0.19 : 0.30)*vec2(sin(seed*61.0),cos(seed*42.0));
+            float y=mix(mix(h.x,h.y,at.y),mix(h.w,h.z,at.y),at.x);
+            vec3 centre=base+vec3(block.x+at.x,y,block.y+at.y);
+            vegetation(st,centre,kind==7 ? 1 : info.y>=3.0 ? 2 : 0,
+                       info.y,6.2831853*seed,vec2(0),0.0,0.0,light,habitat.xyz);
             return;
         }
         vec2 xz = st;

@@ -4,6 +4,7 @@ mod flip;
 mod flood;
 mod jets;
 mod mesh;
+mod plants;
 mod waves;
 use jni::objects::{JByteBuffer, JClass};
 use jni::sys::{jboolean, jint, jlong};
@@ -13,6 +14,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 #[derive(Default)]
 struct Water {
     waves: waves::Waves,
+    plants: plants::Plants,
     jets: Option<jets::Jets>,
 }
 
@@ -205,6 +207,53 @@ pub extern "system" fn Java_physicsbruhh_sim_NativeWater_nVolume(
         }
         let added = j.volume([x, y, z], group, s);
         Some((j.len() << 16 | added) as jint)
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_physicsbruhh_sim_NativeWater_nPlants(
+    env: JNIEnv,
+    _: JClass,
+    h: jlong,
+    input: JByteBuffer,
+    seeds: jint,
+    fields: jint,
+    output: JByteBuffer,
+) -> jint {
+    guard(|| unsafe {
+        if !(0..=1024).contains(&seeds) || !(0..=24).contains(&fields) {
+            return None;
+        }
+        let w = world(h)?;
+        // Direct buffer views may share storage even when the Java objects
+        // are distinct. Reject overlap before forming the two Rust slices.
+        let a = env.get_direct_buffer_address(&input).ok()? as usize;
+        let b = env.get_direct_buffer_address(&output).ok()? as usize;
+        if a < b.checked_add(env.get_direct_buffer_capacity(&output).ok()?)?
+            && b < a.checked_add(env.get_direct_buffer_capacity(&input).ok()?)?
+        {
+            return None;
+        }
+        let data = floats(&env, &input)?.get(..(seeds + fields) as usize * 8)?;
+        if data.iter().any(|a| !a.is_finite()) {
+            return None;
+        }
+        let (sprouts, forces) = data.split_at(seeds as usize * 8);
+        if sprouts.chunks_exact(8).any(|s| {
+            !(0.0..32.).contains(&s[0])
+                || !(0.0..32.).contains(&s[1])
+                || !(0.0..=2.).contains(&s[3])
+                || !(0.0..1.).contains(&s[4])
+        }) || forces
+            .chunks_exact(8)
+            .any(|f| f[2] <= 0. || !(0.0..=3.).contains(&f[7]))
+        {
+            return None;
+        }
+        Some(
+            w.plants
+                .step(&w.waves, sprouts, forces, floats(&env, &output)?)? as jint,
+        )
     })
 }
 

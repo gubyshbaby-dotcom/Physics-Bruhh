@@ -36,7 +36,30 @@ final class WaterCheck {
             s.use(rust);
             scenarios(s);
             JetCheck.nativeJets(rust);
+            plants(rust);
         }
+    }
+
+    private static void plants(NativeWater rust) {
+        WaterSurface s = new WaterSurface();
+        s.use(rust);
+        s.begin(0, 8, 0);
+        for (int j=0; j<BLOCKS; j++) for (int i=0; i<BLOCKS; i++) s.put(i,7.9f,j);
+        s.commit();
+        var in = ByteBuffer.allocateDirect(64).order(java.nio.ByteOrder.nativeOrder());
+        var out = ByteBuffer.allocateDirect(16+3*64).order(java.nio.ByteOrder.nativeOrder());
+        in.asFloatBuffer().put(new float[]{16,16,7.9f,0,0.34f,240,3968,1,
+                14,16.5f,8,3.8f,0,0,0,0});
+        int n = rust.plants(in,1,1,out);
+        SimCheck.check("whirlpool moves the lily and petals as one body", n==3
+                && out.getFloat(16)==out.getFloat(80) && out.getFloat(24)>out.getFloat(72), "");
+        for (int i=0; i<90; i++) rust.plants(in,1,1,out);
+        SimCheck.check("submerged lily stays gone when remeshed", rust.plants(in,1,0,out)==0
+                && out.getFloat(0)==1 && out.getFloat(4)==1 && out.getFloat(8)==1, "");
+        boolean rejected = false;
+        try { rust.plants(in,1,0,in.duplicate()); }
+        catch (IllegalStateException expected) { rejected = true; }
+        SimCheck.check("plant buffers cannot overlap", rejected, "");
     }
 
     private static void flood() {

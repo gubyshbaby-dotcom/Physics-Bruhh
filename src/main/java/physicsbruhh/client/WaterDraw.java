@@ -151,7 +151,7 @@ final class WaterDraw {
 
     private static final ArrayList<Section> far = new ArrayList<>(), near = new ArrayList<>();
     private static final ByteBuffer pixels = ByteBuffer.allocateDirect(WaterSurface.N * WaterSurface.N * 4);
-    private static MappableRingBuffer frame, drops, streams;
+    private static MappableRingBuffer frame, drops, streams, plants;
     private static int streamTick = -1;
     private static TextureTarget scene;
     private static GpuTexture waves;
@@ -166,6 +166,7 @@ final class WaterDraw {
         if (frame != null) { frame.close(); frame = null; }
         if (drops != null) { drops.close(); drops = null; }
         if (streams != null) { streams.close(); streams = null; }
+        if (plants != null) { plants.close(); plants = null; }
         streamTick = -1;
         if (waveView != null) { waveView.close(); waveView = null; }
         if (waves != null) { waves.close(); waves = null; }
@@ -194,6 +195,7 @@ final class WaterDraw {
         if (SECTIONS.isEmpty() && SPRAY.size == 0 && jets == 0) return;
         int most = Math.max(SPRAY.size, jets);
         int cuts = fast ? FAST_CUT * FAST_CUT : CUT * CUT;
+        most = Math.max(most, WaterPlants.faces*cuts);
         // The game has already rejected sections behind solid terrain. A water-only section
         // can have no vanilla render layers, so do not filter on IRenderableSection.isEmpty().
         for (var visible : event.getRenderableSections()) {
@@ -242,6 +244,14 @@ final class WaterDraw {
                 SPRAY.write(mapped.data().order(ByteOrder.nativeOrder()).asFloatBuffer(), camera.blockPos, partial);
             }
         }
+        if (WaterPlants.faces>0) {
+            if (plants == null) plants = new MappableRingBuffer(() -> "Buoyant plants",
+                    GpuBuffer.USAGE_UNIFORM_TEXEL_BUFFER | GpuBuffer.USAGE_MAP_WRITE, WaterPlants.BYTES);
+            plants.rotate();
+            try (var mapped = plants.currentBuffer().map(false,true)) {
+                WaterPlants.write(mapped.data().order(ByteOrder.nativeOrder()),partial);
+            }
+        }
         if (jets > 0 && streamTick != ticks) {
             if (streams == null) streams = new MappableRingBuffer(() -> "Water jets",
                     GpuBuffer.USAGE_UNIFORM_TEXEL_BUFFER | GpuBuffer.USAGE_MAP_WRITE,
@@ -260,7 +270,7 @@ final class WaterDraw {
                 main.getDepthTextureView(), OptionalDouble.empty())) {
             for (int i = 1; i >= 0; i--) {
                 var list = i == 1 ? near : far;
-                if (list.isEmpty() && (i == 1 || (SPRAY.size == 0 && jets == 0))) continue;
+                if (list.isEmpty() && (i == 1 ? WaterPlants.faces==0 : SPRAY.size == 0 && jets == 0)) continue;
                 pass.setPipeline(GooFluid.compiled((fast ? FAST : FULL)[i]));
                 pass.setUniform("Projection", projection);
                 pass.setUniform("WaterFrame", frame.currentBuffer());
@@ -275,6 +285,11 @@ final class WaterDraw {
                 for (Section s : list) {
                     pass.setUniform("WaterMesh", s.buffer);
                     pass.drawIndexed(s.count * (i == 1 ? cuts : 1) * 6, 1, 0, 0, 0);
+                }
+                if (i == 1 && WaterPlants.faces>0) {
+                    pass.setUniform("WaterMesh",plants.currentBuffer());
+                    pass.drawIndexed(WaterPlants.faces*cuts*6,1,0,0,0);
+                    faces+=WaterPlants.faces;
                 }
                 if (i == 0 && jets > 0) {
                     pass.setUniform("WaterMesh", streams.currentBuffer());

@@ -101,6 +101,10 @@ final class WaterMesh implements FluidRenderer.Output, VertexConsumer {
         if ((properties[0] >> 8) >= 11) plants(first, region, pos);
     }
 
+    private static float density(int x, int z) {
+        return (net.minecraft.util.Mth.getSeed(x, 907, z) & 65535) / 65536f;
+    }
+
     /** Additional surface geometry only on exposed swamp source blocks.
      * Stable world seeds keep the same patch when a section is rebuilt. */
     private void plants(int first, BlockAndTintGetter region, BlockPos pos) {
@@ -113,16 +117,26 @@ final class WaterMesh implements FluidRenderer.Output, VertexConsumer {
             if (region.getBlockState(pos.relative(side)).isSolidRender()) { bank = true; break; }
         }
         int blades = bank && pick < 0.58f ? 3 : 0;
-        if (blades == 0 && pick > (bank ? 0.79f : 0.16f)) return;
+        boolean raft = blades==0 && pick > (bank ? 0.79f : 0.16f);
+        // Rafts collect in irregular patches. Interpolate coarse world noise
+        // across chunk boundaries, with a second seed for individual gaps.
+        if (raft) {
+            int x = pos.getX() >> 2, z = pos.getZ() >> 2;
+            float u = (pos.getX() & 3) * 0.25f, v = (pos.getZ() & 3) * 0.25f;
+            float a = density(x,z)*(1-u) + density(x+1,z)*u;
+            float b = density(x,z+1)*(1-u) + density(x+1,z+1)*u;
+            float patch = a*(1-v)+b*v;
+            if (pick > (bank ? 0.82f+0.16f*patch : 0.16f+0.69f*patch)) return;
+        }
         // Some pads carry a cup of petals. The two flower layers share the
         // seed of the pad so that current, tilt and phase coincide.
-        boolean bloom = blades == 0 && ((seed >> 33) & 7) == 0;
+        boolean bloom = !raft && blades == 0 && ((seed >> 33) & 7) == 0;
         int copies = bloom ? 3 : Math.max(1, blades);
         for (int j = 0; j < copies; j++) {
             if (data.length == used) data = Arrays.copyOf(data, used * 2);
             System.arraycopy(data, first, data, used, 8);
             data[used] += (blades == 0 ? 6 : 7) << 8;
-            data[used+1] = ((seed >> 17) & 65535) / 65536f + j;
+            data[used+1] = ((seed >> 17) & 65535) / 65536f + (raft ? 3 : j);
             used += 8;
         }
     }

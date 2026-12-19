@@ -14,7 +14,13 @@ import physicsbruhh.sim.WaterJet;
 final class WaterLab {
     private static final String[] TOOLS = {"jet", "pair", "vortex", "surge"};
     private record Jet(double x, double y, double z, float vx, float vy, float vz) {}
-    private record Field(double x, double z, float radius, float power, float dx, float dz, boolean wave) {}
+    private record Field(double x, double z, float radius, float power, float dx, float dz, boolean wave,
+                         int born, boolean fired, float depth) {
+        Field(double x, double z, float radius, float power, float dx, float dz, boolean wave) {
+            this(x,z,radius,power,dx,dz,wave,WaterClient.ticks,false,0);
+        }
+        Field consumed() {return new Field(x,z,radius,power,dx,dz,wave,born,true,depth);}
+    }
     private record Action(int jets, boolean field) {}
     private static final ArrayList<Jet> jets = new ArrayList<>();
     private static final ArrayList<Field> fields = new ArrayList<>();
@@ -74,22 +80,44 @@ final class WaterLab {
 
     static int writeFields(FloatBuffer out, int x, int z) {
         int n = 0;
-        if (server != null && server.power != 0) {
+        if (server != null && !server.fired) {
             Field f = server;
             out.put((float) (f.x-x)).put((float) (f.z-z)).put(f.radius).put(f.power);
             out.put(f.dx).put(f.dz).put(f.wave ? 1 : 0).put(0);
             n++;
-            if (f.wave) server = new Field(f.x, f.z, f.radius, 0, f.dx, f.dz, true);
+            if (f.wave) server = f.consumed();
         }
         for (int i = 0; i < fields.size() && n < 8; i++) {
             Field f = fields.get(i);
-            if (f.wave && f.power == 0) continue;
+            if (f.fired) continue;
             out.put((float) (f.x - x)).put((float) (f.z - z)).put(f.radius).put(f.power);
             out.put(f.dx).put(f.dz).put(f.wave ? 1 : 0).put(0);
             n++;
-            if (f.wave) fields.set(i, new Field(f.x, f.z, f.radius, 0, f.dx, f.dz, true));
+            if (f.wave) fields.set(i, f.consumed());
         }
         return n;
+    }
+
+    // Keep the forcing history independently of the GPU's one-shot injection.
+    // Preview and world whirlpools use the same local coordinates as water.comp.
+    static void plantForces(FloatBuffer out, int x, int z) {
+        for (int i=-1; i<fields.size(); i++) {
+            Field f = i<0 ? server : fields.get(i);
+            if (f == null) continue;
+            float age = (WaterClient.ticks-f.born)*0.05f;
+            boolean worldWave = i<0 && f.wave;
+            if (f.wave && !worldWave && age>7) continue;
+            float power = f.power;
+            float distance = 0;
+            if (f.wave && !worldWave) {
+                // Use the same initial depth and pulse as water.comp without
+                // reading the GPU back. Travel speed c and drift u differ.
+                distance = age*(float)Math.sqrt(9.81*f.depth);
+                power *= (float)Math.sqrt(9.81/Math.max(0.35,f.depth));
+            }
+            out.put((float)(f.x-x)).put((float)(f.z-z)).put(f.radius).put(power);
+            out.put(f.dx).put(f.dz).put(worldWave ? flood.seaLevel() : distance).put(worldWave ? 2 : f.wave ? 1 : 0);
+        }
     }
 
     static int countJets(BlockPos eye, int limit) {
@@ -155,8 +183,10 @@ final class WaterLab {
             if (fields.size() >= 8) { notice = "limit"; return; }
             double direction = yaw + Math.toRadians(s[3]);
             float strength = (float) (s[1] * (tool == 2 && s[3] < 0 ? -1 : 1));
+            float depth = tool == 3 ? WaterCompute.depthByte(new BlockPos.MutableBlockPos(),
+                    (int)Math.floor(x), (int)Math.floor(z), (float)level)/40f : 0;
             fields.add(new Field(x, z, (float) s[2], strength, (float) Math.sin(direction),
-                    (float) -Math.cos(direction), tool == 3));
+                    (float) -Math.cos(direction), tool == 3, WaterClient.ticks, false, depth));
             history.add(new Action(0, true));
         }
     }

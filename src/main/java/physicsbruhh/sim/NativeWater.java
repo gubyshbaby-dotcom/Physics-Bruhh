@@ -69,6 +69,14 @@ public final class NativeWater implements AutoCloseable {
         out.clear().put(pixels.clear()).flip();
     }
 
+    /** Plant seeds and forces are each two vec4s. Output contains a header
+     * followed by four vec4s per rendered layer. Rust validates the bounds. */
+    public int plants(ByteBuffer in, int seeds, int fields, ByteBuffer out) {
+        if (in == out || !in.isDirect() || !out.isDirect() || out.isReadOnly())
+            throw new IllegalArgumentException("Expected separate direct plant buffers");
+        return check(nPlants(handle,in,seeds,fields,out));
+    }
+
     public int particles() { return particles; }
 
     /** Coordinates relative to the integer camera block. */
@@ -120,6 +128,7 @@ public final class NativeWater implements AutoCloseable {
     private static native int nWaves(long h, ByteBuffer pushes, int count);
     private static native int nWrite(long h, int eyeY, ByteBuffer rgba);
     private static native int nPrepare(long h, int x, int y, int z, ByteBuffer outlets, int n, ByteBuffer cells);
+    private static native int nPlants(long h, ByteBuffer in, int seeds, int fields, ByteBuffer out);
     private static native int nVolume(long h, int x, int y, int z, int group, ByteBuffer params, boolean remove);
     private static native int nJets(long h, ByteBuffer outlets, int n, int amount, ByteBuffer cells, boolean fast, boolean retain, ByteBuffer output);
 }
