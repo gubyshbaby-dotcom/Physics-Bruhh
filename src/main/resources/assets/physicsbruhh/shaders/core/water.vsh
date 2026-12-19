@@ -168,11 +168,13 @@ void main() {
         float wave = Grid.w < 0.0 ? 0.0 : gridBlend(top, uv) * heightOf(texture(WaterWaves, uv));
         // At a waterfall the bottom of the block above is fixed. Keep that joint closed.
         float depth = fract(top.y + 0.0001);
-        lift *= smoothstep(0.0, 0.28, depth) * (1.0 - smoothstep(0.90, 0.999, depth));
+        // A continuous surge crosses integer block heights. Suppressing
+        // displacement at each crossing imprints horizontal bands on its face.
+        if (!surge) lift *= smoothstep(0.0, 0.28, depth) * (1.0 - smoothstep(0.90, 0.999, depth));
         float fade = 1.0 - smoothstep(12.0, 17.0, length(top + Offset.xyz));
         // At the outer LOD boundary displacement has already gone to zero.
         float wind = swell(worldPhase(top), habitat.xyz).x;
-        if (surge) wave = clamp(wave, -0.15, 0.15);
+        if (surge) wave = 0.15*tanh(wave);
         rel.y += lift * fade * (wave + wind * Sky.a);
         if (kind >= 2 && habitat.w > 0.0) {
             // Round free falling edges, leaving all four joints of the block fixed.

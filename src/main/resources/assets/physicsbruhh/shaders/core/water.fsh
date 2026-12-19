@@ -261,10 +261,18 @@ void main() {
         float effect = gridBlend(rel, uv);
         if (effect > 0.0) {
             vec2 ds = vec2(1.0 / float(textureSize(WaterWaves, 0).x), 0);
-            slope += effect * (Grid.w > 1.5 ? 4.0 : 2.0) * vec2(
+            vec4 field = texture(WaterWaves, uv);
+            // Match the derivative of the bounded displacement on a world
+            // wave. Its main slope already comes from the flood surface.
+            float scale = 1.0;
+            if (disc.x>0.5) {
+                float t = tanh(heightOf(field));
+                scale = 0.15*(1.0-t*t);
+            }
+            slope += effect * scale * (Grid.w > 1.5 ? 4.0 : 2.0) * vec2(
                 heightOf(texture(WaterWaves, uv + ds.xy)) - heightOf(texture(WaterWaves, uv - ds.xy)),
                 heightOf(texture(WaterWaves, uv + ds.yx)) - heightOf(texture(WaterWaves, uv - ds.yx)));
-            foam = effect * texture(WaterWaves, uv).b;
+            foam = effect * field.b;
         }
         if (fine > 0.0) {
             // Short advection cycles keep neighbouring currents from pulling the pattern apart.
@@ -281,6 +289,10 @@ void main() {
             float resolved = 1.0-smoothstep(0.018,0.085,footprint);
             slope += fine * max(roughness, motion) * (0.052 * cap.yz + 0.032 * detail.yz * resolved);
             // Whitecaps occur on steep crests. A fast current or the foot of a fall entrains air.
+            if (disc.x>0.5) {
+                // Cross chop breaks up the reflected sky on a steep face.
+                slope += fine*steepness*(0.079*cap.yz+0.048*detail.yz*resolved);
+            }
             float crest = smoothstep(0.14,0.27,wind.x)*sea*sky;
             shoreEnergy = fine*sky*max(sea*(0.39+0.45*cap.x+0.30*crest),min(1.0,motion+foam));
             float aeration = motion*(0.10+0.60*steepness)+0.28*sqrt(habitat.w);

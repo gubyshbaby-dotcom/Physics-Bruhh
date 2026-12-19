@@ -15,6 +15,7 @@ final class FloodSurface {
     private static final int[] DX = {0, 0, 1, 1}, DZ = {0, 1, 1, 0};
     private static final int[] SIDE = {0, 0, -1, 1, -WIDTH, WIDTH};
     private final float[] height = new float[WIDTH*WIDTH];
+    private final float[] filtered = new float[WIDTH*WIDTH];
     private final float[] corners = new float[WIDTH*WIDTH];
     private final int[] normals = new int[WIDTH*WIDTH];
     private final int[] blocks = new int[WIDTH*WIDTH];
@@ -120,6 +121,19 @@ final class FloodSurface {
     // columns take the mean height of their wet neighbours. Quantise the two
     // horizontal normal components into six bits each for the vertex shader.
     private void fitSurface() {
+        // The server quantises each wet column to a block and a fluid level.
+        // Smooth a copy for shading only. A dry neighbour contributes the
+        // centre value, so a steep coast cannot leak into a parallel channel.
+        for (int z=1; z<WIDTH-1; z++) for (int x=1; x<WIDTH-1; x++) {
+            int k=x+z*WIDTH;
+            if (blocks[k]<0) continue;
+            float h=height[k], sum=4*h;
+            for (int side=2; side<6; side++) {
+                int i=k+SIDE[side];
+                sum+=blocks[i]>=0 ? height[i] : h;
+            }
+            filtered[k]=sum*0.125f;
+        }
         for (int z=1; z<WIDTH; z++) for (int x=1; x<WIDTH; x++) {
             int k=x+z*WIDTH;
             float sum=0;
@@ -130,10 +144,10 @@ final class FloodSurface {
             }
             if (n==0) continue;
             float h=corners[k]=sum/n;
-            float a = blocks[k-WIDTH-1]>=0 ? height[k-WIDTH-1] : h;
-            float b = blocks[k-WIDTH]>=0 ? height[k-WIDTH] : h;
-            float c = blocks[k-1]>=0 ? height[k-1] : h;
-            float d = blocks[k]>=0 ? height[k] : h;
+            float a = blocks[k-WIDTH-1]>=0 ? filtered[k-WIDTH-1] : h;
+            float b = blocks[k-WIDTH]>=0 ? filtered[k-WIDTH] : h;
+            float c = blocks[k-1]>=0 ? filtered[k-1] : h;
+            float d = blocks[k]>=0 ? filtered[k] : h;
             float dx=0.5f*(a+c-b-d), dz=0.5f*(a+b-c-d);
             float scale=31f/(float)Math.sqrt(1+dx*dx+dz*dz);
             normals[k]=(31+Math.round(scale*dx)) | (31+Math.round(scale*dz))<<6;
