@@ -37,10 +37,6 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
-import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.chunk.LevelChunk;
-import net.minecraft.world.level.chunk.LevelChunkSection;
-import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.phys.AABB;
 import net.neoforged.fml.loading.FMLPaths;
@@ -258,7 +254,7 @@ final class LavaClient {
             active = want;
             if (!want) clear();
             if (level != null) {
-                int built = afresh(mc, level);
+                int built = FluidSections.rebuild(mc, level, Fluids.LAVA);
                 PhysicsBruhh.LOGGER.info(want ? "Lava: drawn by the mod ({} sections with lava are built afresh)" : "Lava: drawn by the game again ({} sections with lava are built afresh)", built);
             }
         }
@@ -269,30 +265,6 @@ final class LavaClient {
             LavaBubbles.tick(mc, level, clock());
             LavaWaves.tick(mc, level);
         }
-    }
-
-    /** Every section in reach that has lava in it is built afresh by the game: that is when its lava changes hands. */
-    private static int afresh(Minecraft mc, ClientLevel level) {
-        if (mc.player == null) return 0;
-        int reach = mc.options.renderDistance().get() + 2;
-        int cx = mc.player.getBlockX() >> 4, cz = mc.player.getBlockZ() >> 4, built = 0;
-        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-        for (int z = cz - reach; z <= cz + reach; z++) {
-            for (int x = cx - reach; x <= cx + reach; x++) {
-                LevelChunk chunk = level.getChunkSource().getChunk(x, z, ChunkStatus.FULL, false);
-                if (chunk == null) continue;
-                LevelChunkSection[] parts = chunk.getSections();
-                for (int i = 0; i < parts.length; i++) {
-                    LevelChunkSection part = parts[i];
-                    if (part == null || part.hasOnlyAir() || !part.maybeHas(state -> state.getFluidState().getType().isSame(Fluids.LAVA))) continue;
-                    pos.set((x << 4) + 8, (chunk.getSectionYFromSectionIndex(i) << 4) + 8, (z << 4) + 8);
-                    BlockState state = level.getBlockState(pos);
-                    level.sendBlockUpdated(pos, state, state, 0);
-                    built++;
-                }
-            }
-        }
-        return built;
     }
 
     /** Sections whose chunk is gone are let go of. */

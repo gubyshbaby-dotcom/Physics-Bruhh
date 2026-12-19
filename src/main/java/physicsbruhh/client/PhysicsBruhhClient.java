@@ -40,12 +40,15 @@ public class PhysicsBruhhClient {
             e.registerEntityRenderer(PhysicsBruhh.HONEY_GOO.get(), NoopRenderer::new);
             e.registerEntityRenderer(PhysicsBruhh.SLIME_GOO.get(), NoopRenderer::new);
             e.registerEntityRenderer(PhysicsBruhh.LAVA_GOO.get(), NoopRenderer::new);
+            e.registerEntityRenderer(PhysicsBruhh.WATER_SOURCE.get(), NoopRenderer::new);
         });
         NeoForge.EVENT_BUS.addListener((EntityJoinLevelEvent e) -> {
             if (e.getLevel().isClientSide() && e.getEntity() instanceof GooEntity goo) GooClient.join(goo);
+            if (e.getLevel().isClientSide() && e.getEntity() instanceof physicsbruhh.WaterSource s) WaterClient.STREAMS.join(s);
         });
         NeoForge.EVENT_BUS.addListener((EntityLeaveLevelEvent e) -> {
             if (e.getLevel().isClientSide() && e.getEntity() instanceof GooEntity goo) GooClient.leave(goo);
+            if (e.getLevel().isClientSide() && e.getEntity() instanceof physicsbruhh.WaterSource s) WaterClient.STREAMS.leave(s);
         });
         modBus.addListener(GooPipelines::register);
         modBus.addListener(GooFluid::register);
@@ -54,6 +57,12 @@ public class PhysicsBruhhClient {
         modBus.addListener(GasHide::models);
         modBus.addListener(GasHide::particles);
         NeoForge.EVENT_BUS.addListener(GasHide::screen);
+        modBus.addListener(WaterBiomes::register);
+        modBus.addListener(WaterMesh::models);
+        modBus.addListener(WaterDraw::register);
+        NeoForge.EVENT_BUS.addListener(WaterMesh::sections);
+        NeoForge.EVENT_BUS.addListener(WaterClient::registerCommand);
+        WaterClient.load();
         modBus.addListener(LavaHide::models);
         modBus.addListener(LavaClient::register);
         modBus.addListener(LavaGoo::register);
@@ -65,11 +74,13 @@ public class PhysicsBruhhClient {
             e.register(physicsbruhh.GasRules.Blast.TYPE, (blast, context) -> GasClient.onBlast(blast));
         });
         modBus.addListener((net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent e) -> e.register(SHAKE));
+        NeoForge.EVENT_BUS.addListener(WaterDraw::render);
         // lava that flows as a body goes into the picture before the clear goo, so that it is seen through honey like anything else
         NeoForge.EVENT_BUS.addListener((RenderLevelStageEvent.AfterLevel e) -> LavaGoo.render(e));
         NeoForge.EVENT_BUS.addListener((RenderLevelStageEvent.AfterLevel e) -> GooFluid.render(e));
         NeoForge.EVENT_BUS.addListener((RenderLevelStageEvent.AfterLevel e) -> GasClient.render(e));
         NeoForge.EVENT_BUS.addListener((ClientTickEvent.Post e) -> { Packs.tick(); GooClient.tick(); guarded(0, "player contact", () -> GooTouch.tick(Minecraft.getInstance())); shake(Minecraft.getInstance()); GasClient.tick(Minecraft.getInstance()); LavaClient.tick(Minecraft.getInstance()); guarded(3, "lava that flows", () -> LavaGoo.tick(Minecraft.getInstance())); });
+        NeoForge.EVENT_BUS.addListener((ClientTickEvent.Post e) -> WaterClient.tick(Minecraft.getInstance()));
         NeoForge.EVENT_BUS.addListener((InputEvent.InteractionKeyMappingTriggered e) -> guarded(1, "click", () -> GooTouch.onClick(e)));
         NeoForge.EVENT_BUS.addListener((InputEvent.MouseScrollingEvent e) -> guarded(1, "wheel", () -> GooWheel.onScroll(e)));
         NeoForge.EVENT_BUS.addListener((ItemTooltipEvent e) -> GooWheel.onTooltip(e));
@@ -79,7 +90,7 @@ public class PhysicsBruhhClient {
         GasClient.load();
         NeoForge.EVENT_BUS.addListener(LavaClient::registerCommand);
         LavaClient.load();
-        NeoForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut e) -> { GooClient.reset(); GooClient.failures = 0; java.util.Arrays.fill(FAILED, 0); GasClient.reset(); LavaClient.reset(); LavaGoo.reset(); });
+        NeoForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut e) -> { GooClient.reset(); GooClient.failures = 0; java.util.Arrays.fill(FAILED, 0); GasClient.reset(); LavaClient.reset(); LavaGoo.reset(); WaterClient.reset(); });
         NeoForge.EVENT_BUS.addListener((SubmitCustomGeometryEvent e) -> guarded(2, "drawing", () -> GooRenderer.submit(e)));
         ClientSelfTest.register();
     }

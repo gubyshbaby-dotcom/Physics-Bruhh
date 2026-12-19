@@ -1,0 +1,68 @@
+package physicsbruhh.client;
+
+import java.nio.FloatBuffer;
+import java.util.Random;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.core.BlockPos;
+import physicsbruhh.sim.WaterSurface;
+
+/** A bounded pool of ballistic drops. Each can excite a smaller wave when it lands. */
+final class WaterSpray {
+    static final int LIMIT = 96;
+    private static final class Drop {
+        double x, y, z;
+        float vx, vy, vz, radius;
+        int age;
+    }
+    private final Drop[] drops = new Drop[LIMIT];
+    private final Random random = new Random();
+    private final BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+    int size;
+
+    void clear() { size = 0; }
+
+    void splash(double x, float y, double z, float width, float force) {
+        int n = Math.min(LIMIT - size, 4 + (int) (6 * force));
+        for (int i = 0; i < n; i++) {
+            if (drops[size] == null) drops[size] = new Drop();
+            Drop d = drops[size++];
+            double angle = (i + random.nextDouble()) * 2 * Math.PI / n;
+            float u = (float) Math.cos(angle), v = (float) Math.sin(angle);
+            float speed = (0.03f + 0.025f * force) * (0.45f + random.nextFloat());
+            d.x = x + u * width * 0.38;
+            d.y = y + 0.025;
+            d.z = z + v * width * 0.38;
+            d.vx = u * speed;
+            d.vz = v * speed;
+            d.vy = (0.085f + 0.042f * force) * (0.5f + 0.75f * random.nextFloat());
+            d.radius = 0.014f + 0.034f * random.nextFloat();
+            d.age = 0;
+        }
+    }
+
+    void tick(ClientLevel level, WaterSurface waves) {
+        for (int i = size - 1; i >= 0; i--) {
+            Drop d = drops[i];
+            d.x += d.vx; d.y += d.vy; d.z += d.vz;
+            d.vy -= 0.026f;
+            float y = waves.level(d.x, d.z);
+            boolean hit = d.y <= y && d.y > y - 0.5 && d.vy < 0;
+            pos.set((int) Math.floor(d.x), (int) Math.floor(d.y), (int) Math.floor(d.z));
+            if (!hit && ++d.age < 32 && !level.getBlockState(pos).isSolidRender()) continue;
+            if (hit) waves.push(d.x, d.z, 0.4f, d.vy * 0.85f);
+            drops[i] = drops[--size];
+            drops[size] = d;
+        }
+    }
+
+    void write(FloatBuffer out, BlockPos eye, float partial) {
+        out.put(eye.getX() >> 4).put(eye.getY() >> 4).put(eye.getZ() >> 4).put(0);
+        for (int i = 0; i < size; i++) {
+            Drop d = drops[i];
+            out.put(-1).put(d.vx).put(d.vy).put(d.vz);
+            out.put((float) (d.x - (eye.getX() & ~15)) + (partial - 1) * d.vx)
+                    .put((float) (d.y - (eye.getY() & ~15)) + (partial - 1) * (d.vy + 0.026f))
+                    .put((float) (d.z - (eye.getZ() & ~15)) + (partial - 1) * d.vz).put(d.radius);
+        }
+    }
+}

@@ -512,7 +512,7 @@ final class ClientSelfTest {
             default -> {
                 LavaBubbles.rate = 1.0F;
                 commands(server, "gamerule physicsbruhh:physical_lava true", "time set noon", "goo clear", "kill @e[type=minecraft:pig]", "kill @e[type=minecraft:item]", "kill @e[type=minecraft:falling_block]", "fill 60 200 -8 86 212 20 minecraft:air", "fill 60 197 -8 86 199 20 minecraft:air");
-                step(9);
+                step(80);
             }
         }
     }
@@ -572,6 +572,49 @@ final class ClientSelfTest {
                 : !block || pooled == 0 ? "the lava that ran into the pit did not become a block again (" + pooled + " pooled)"
                 : null;
         step(74);
+    }
+
+    private static String waterProblem = "the water part never ran";
+    private static int waterFrames, waterImpacts;
+    private static boolean sawSpray;
+
+    /** A pool crossing a section boundary. Wait for its mesh before dropping the pig in. */
+    private static void water(MinecraftServer server) {
+        int into = tick - stepTick;
+        if (step == 80 && into == 1) {
+            stage("water: a pool and a splash");
+            waterFrames = WaterDraw.frames;
+            commands(server, "fill 60 196 -3 74 199 11 minecraft:sandstone", "fill 61 197 -2 73 199 9 minecraft:water",
+                    "tp @a 66.5 200 10.5 180 19");
+        }
+        if (Packs.active) {
+            if (into < 80) return;
+            waterProblem = WaterClient.active || WaterDraw.frames != waterFrames ? "the mod drew water over a shader pack" : null;
+        } else if (WaterClient.broken) {
+            waterProblem = "the water renderer failed (see the log)";
+        } else if (step == 80) {
+            if (WaterDraw.frames > waterFrames && WaterClient.WAVES.columns() >= 100 && WaterDraw.faces >= 100
+                    && Float.isFinite(WaterClient.WAVES.level(66.5, 6.5))) {
+                waterImpacts = WaterClient.impacts;
+                commands(server, "summon minecraft:pig 66.5 206 6.5 {Silent:1b}");
+                step(81);
+                return;
+            }
+            if (into < 300) return;
+            waterProblem = "the water surface did not reach the renderer";
+        } else {
+            if (into < 60) sawSpray |= WaterClient.SPRAY.size > 0 && WaterClient.WAVES.moving();
+            if (into == 60) commands(server, "summon physicsbruhh:water_source 63 203 4 {Vx:2f,Vy:1f,Vz:0f}");
+            if (into < 120) return;
+            waterProblem = WaterClient.impacts <= waterImpacts || !sawSpray ? "the pig made no splash in the pool" : null;
+        }
+        if (!Packs.active && waterProblem == null && (WaterClient.STREAMS.outlets() < 1 || WaterClient.STREAMS.quads() < 1))
+            waterProblem = "the independent water source did not produce a stream";
+        PhysicsBruhh.LOGGER.info("CLIENTTEST water: {} frames, {} columns, spray={}, pack={}",
+                WaterDraw.frames - waterFrames, WaterClient.WAVES.columns(), sawSpray, Packs.active);
+        commands(server, "kill @e[type=minecraft:pig]", "kill @e[type=physicsbruhh:water_source]",
+                "fill 60 196 -3 74 199 11 minecraft:air");
+        step(9);
     }
 
     private static String head(float[] sums) {
@@ -754,6 +797,8 @@ final class ClientSelfTest {
                 step(1);
             } else if (step > 0 && step < 9) {
                 hands(mc, server);
+            } else if (step >= 80) {
+                water(server);
             } else if (step >= 70) {
                 lava(mc, server);
             } else if (step >= 60) {
@@ -797,6 +842,7 @@ final class ClientSelfTest {
                 else if (handProblem != null) problem = handProblem;
                 else if (gasProblem != null) problem = gasProblem;
                 else if (lavaProblem != null) problem = lavaProblem;
+                else if (waterProblem != null) problem = waterProblem;
                 else if (bornLingering < 0) problem = "the blocks put down by hand were never looked at";
                 else if (!wheelTurned) problem = "sneaking and turning the wheel did not change the thickness of the block in hand";
                 else if (!placedThick) problem = "the thick block placed by hand did not become thick goo";

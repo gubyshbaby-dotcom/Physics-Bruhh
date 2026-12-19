@@ -46,6 +46,9 @@ public class PhysicsBruhh {
     public static final DeferredHolder<EntityType<?>, EntityType<GooEntity>> LAVA_GOO = ENTITIES.registerEntityType(
             "lava_goo", GooEntity::new, MobCategory.MISC, b -> b.sized(0.9F, 0.4F).fireImmune().clientTrackingRange(8).updateInterval(20));
 
+    public static final DeferredHolder<EntityType<?>, EntityType<WaterSource>> WATER_SOURCE = ENTITIES.registerEntityType(
+            "water_source", WaterSource::new, MobCategory.MISC, b -> b.sized(0.25F, 0.25F).fireImmune().clientTrackingRange(4).updateInterval(20));
+
     public static final DeferredRegister.DataComponents COMPONENTS = DeferredRegister.createDataComponents(Registries.DATA_COMPONENT_TYPE, MODID);
     /** On a block of honey or slime as an item: how thick the goo it turns into will be, see {@link GooThickness}. */
     public static final DeferredHolder<DataComponentType<?>, DataComponentType<Float>> THICKNESS = COMPONENTS.registerComponentType(

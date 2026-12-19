@@ -1,0 +1,65 @@
+package physicsbruhh.sim;
+
+import java.util.HashMap;
+
+final class JetCheck implements WaterJet.World {
+    private static final int X = 28999990, Z = -28999990;
+    private double distance;
+    private int hits, wallHits;
+    private boolean wall;
+
+    @Override public boolean solid(double x, double y, double z) {
+        return wall && x >= X + 1.5 && x <= X + 2.5;
+    }
+    @Override public boolean pool(double x, double y, double z) { return y <= 0; }
+    @Override public void impact(double x, double y, double z, float speed, boolean pool) {
+        if (pool) {
+            hits++;
+            distance = Math.max(distance, x - X);
+        } else wallHits++;
+    }
+
+    private static boolean closed(JetMesh m) {
+        var edges = new HashMap<Long, Integer>();
+        for (int i = 0; i < m.vertices * 7; i++) if (!Float.isFinite(m.points[i])) return false;
+        for (int i = 0; i < m.quads * 4; i++) {
+            int a = m.indices[i], b = m.indices[(i & ~3) + ((i + 1) & 3)];
+            if (a == b || a < 0 || a >= m.vertices) return false;
+            long edge = (long) Math.min(a, b) << 32 | Math.max(a, b);
+            edges.merge(edge, a < b ? 1 : -1, Integer::sum);
+        }
+        return !edges.isEmpty() && edges.values().stream().allMatch(v -> v == 0);
+    }
+
+    private double pour(WaterJet j, float speed) {
+        distance = hits = wallHits = 0;
+        j.clear();
+        for (int tick = 0; tick < 240; tick++) {
+            j.emit(X, 4, Z, speed, 0, 0, 6);
+            j.step(this);
+        }
+        return distance;
+    }
+
+    static void run() {
+        var world = new JetCheck();
+        var jet = new WaterJet();
+        var mesh = new JetMesh();
+        double slow = world.pour(jet, 2), fast = world.pour(jet, 6);
+        SimCheck.check("a continuous jet travels further under higher pressure", slow > 1 && fast > slow + 2,
+                slow + " -> " + fast);
+        SimCheck.check("a persistent source replenishes water after impacts", world.hits > 1000 && jet.count() > 0
+                && jet.count() < WaterJet.LIMIT, world.hits + " splashes, " + jet.count() + " live");
+        for (boolean light : new boolean[]{true, false}) {
+            jet.mesh(mesh, X, 3, Z, light);
+            SimCheck.check("closed stream surface at the world border, fast=" + light, closed(mesh), mesh.quads + " quads");
+        }
+        world.wall = true;
+        double reach = world.pour(jet, 10);
+        SimCheck.check("a high speed jet hits a wall without passing through it",
+                world.wallHits > 100 && reach <= 1.5, world.wallHits + " hits, " + reach + " blocks");
+        for (int i = 0; i < 120; i++) jet.step(world);
+        jet.mesh(mesh, X, 3, Z, false);
+        SimCheck.check("removing the source drains the jet", jet.count() == 0 && mesh.quads == 0, "");
+    }
+}

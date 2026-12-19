@@ -1,0 +1,269 @@
+package physicsbruhh.client;
+
+import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import java.nio.FloatBuffer;
+import java.util.ArrayList;
+import java.util.Arrays;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.world.level.LightLayer;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.material.FlowingFluid;
+import net.minecraft.world.level.material.Fluids;
+import net.minecraft.world.phys.shapes.Shapes;
+import net.minecraft.world.phys.shapes.VoxelShape;
+import physicsbruhh.WaterSource;
+import physicsbruhh.sim.JetMesh;
+import physicsbruhh.sim.WaterJet;
+import physicsbruhh.sim.WaterSurface;
+
+/** Couples nearby free streams to the terrain and the shallow-water grid. */
+final class WaterStreams implements WaterJet.World {
+    private record Outlet(double x, double y, double z, float vx, float vy, float vz) {}
+    private final ArrayList<Outlet> natural = new ArrayList<>();
+    private final ArrayList<WaterSource> sources = new ArrayList<>();
+    private final ArrayList<WaterDraw.Section> nearby = new ArrayList<>();
+    private final LongOpenHashSet hidden = new LongOpenHashSet();
+    private final LongOpenHashSet flow = new LongOpenHashSet();
+    private final long[] queue = new long[256];
+    private final Long2ObjectOpenHashMap<VoxelShape> collision = new Long2ObjectOpenHashMap<>();
+    private final Long2IntOpenHashMap colours = new Long2IntOpenHashMap();
+    private final BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+    private static final Direction[] OUT = {Direction.DOWN, Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST};
+    private final WaterSource[] running = new WaterSource[WaterJet.OUTLETS];
+    private final WaterJet simulation = new WaterJet();
+    private ClientLevel level;
+    private int hits, spray, nozzles;
+    private long lastCell;
+    private VoxelShape lastShape;
+    JetMesh mesh;
+
+    void join(WaterSource source) { if (!sources.contains(source)) sources.add(source); }
+    void leave(WaterSource source) { sources.remove(source); }
+    int particles() { return simulation.count(); }
+    int outlets() { return nozzles; }
+    int quads() { return mesh == null ? 0 : mesh.quads; }
+
+    void reset() {
+        simulation.clear();
+        mesh = null;
+        level = null;
+        nozzles = 0;
+        collision.clear();
+        colours.clear();
+        flow.clear();
+        natural.clear();
+        hidden.clear();
+        nearby.clear();
+        sources.clear();
+        Arrays.fill(running, null);
+    }
+
+    void begin(ClientLevel level) {
+        this.level = level;
+        for (var s : nearby) s.restore();
+        nearby.clear();
+        hidden.clear();
+        natural.clear();
+        flow.clear();
+    }
+
+    private static long key(WaterDraw.Section s, int bits) {
+        return BlockPos.asLong(s.x + (bits & 15), s.y + (bits >> 11), s.z + (bits >> 4 & 15));
+    }
+
+    void collect(WaterDraw.Section s) {
+        nearby.add(s);
+        if (!s.flowing) return;
+        for (int i = 0; i < s.data.length; i += 8) {
+            if (s.data[i + 2] >= 256) flow.add(key(s, (int) s.data[i]));
+        }
+    }
+
+    /** Source blocks provide a boundary condition only. No particle follows a block route.
+     * Hide the old connected runoff while its outlet is being simulated. */
+    void map(WaterSurface waves) {
+        for (var it = flow.iterator(); it.hasNext() && natural.size() < WaterJet.OUTLETS;) {
+            long k = it.nextLong();
+            if (hidden.contains(k)) continue;
+            BlockPos p = BlockPos.of(k);
+            int dx = p.getX() - waves.x() - 16, dz = p.getZ() - waves.z() - 16;
+            if (dx * dx + dz * dz > 15 * 15 || Math.abs(p.getY() - waves.y()) > 15) continue;
+            var state = level.getFluidState(p);
+            if (!state.is(Fluids.FLOWING_WATER)) continue;
+            for (Direction d : OUT) {
+                if (d != Direction.DOWN && (state.getValue(FlowingFluid.FALLING) || state.getAmount() != 7)) continue;
+                BlockPos from = p.relative(d.getOpposite());
+                if (!source(from)) continue;
+                int head = 1;
+                while (head < 8 && source(from.above(head))) head++;
+                int neighbours = 0;
+                for (Direction side : Direction.Plane.HORIZONTAL) if (source(from.relative(side))) neighbours++;
+                boolean isolated = neighbours == 0 && head == 1;
+                if (isolated) hidden.add(from.asLong());
+                float speed = (float) Math.sqrt(2 * 9.81 * (0.14 + 0.6 * (head - 1)));
+                double offset = isolated ? 0.02 : 0.55;
+                natural.add(new Outlet(from.getX() + 0.5 + d.getStepX() * offset, from.getY() + 0.47 + d.getStepY() * offset,
+                        from.getZ() + 0.5 + d.getStepZ() * offset, d.getStepX() * speed, d.getStepY() * speed, d.getStepZ() * speed));
+                hideRunoff(k);
+                break;
+            }
+        }
+        for (var s : nearby) {
+            if (!hidden.isEmpty()) filter(s);
+            s.map(waves);
+        }
+    }
+
+    private boolean source(BlockPos p) {
+        var state = level.getBlockState(p);
+        return state.is(Blocks.WATER) && state.getFluidState().isSource();
+    }
+
+    private void hideRunoff(long start) {
+        int n = 1;
+        queue[0] = start;
+        hidden.add(start);
+        for (int i = 0; i < n; i++) {
+            for (Direction d : OUT) {
+                if (n == queue.length) return;
+                long key = BlockPos.offset(queue[i], d);
+                if (hidden.contains(key)) continue;
+                pos.set(key);
+                if (!level.getFluidState(pos).is(Fluids.FLOWING_WATER)) continue;
+                hidden.add(key);
+                queue[n++] = key;
+            }
+        }
+    }
+
+    private void filter(WaterDraw.Section s) {
+        float[] data = s.data, out = null;
+        int n = 0;
+        long last = Long.MIN_VALUE;
+        for (int i = 0; i < data.length; i += 8) {
+            int bits = (int) data[i];
+            long k = key(s, bits);
+            boolean skip = hidden.contains(k);
+            boolean splash = (bits >> 8 & 7) == 0 && data[i + 3] >= 65536 && touchesJet(k);
+            if ((skip || splash) && out == null) out = Arrays.copyOf(data, data.length);
+            if (skip) {
+                // A pool under a falling block has no exposed top in the terrain mesh.
+                // Close that opening when the independent jet lands somewhere else.
+                if (k != last && source(pos.set(BlockPos.offset(k, Direction.DOWN)))
+                        && !hidden.contains(pos.asLong())) {
+                    out[n++] = bits & ~0x700;
+                    out[n++] = data[i + 1];
+                    out[n++] = (int) data[i + 2] & 255;
+                    out[n++] = 0x8080;
+                    for (int c = 4; c < 8; c++) out[n++] = (int) data[i + c] & ~4095;
+                }
+                last = k;
+                continue;
+            }
+            if (out != null) {
+                System.arraycopy(data, i, out, n, 8);
+                if (splash) out[n + 3] = (int) out[n + 3] & 65535;
+            }
+            n += 8;
+        }
+        if (out != null) s.replace(Arrays.copyOf(out, n));
+    }
+
+    private boolean touchesJet(long k) {
+        long above = BlockPos.offset(k, Direction.UP);
+        for (Direction d : Direction.Plane.HORIZONTAL) if (hidden.contains(BlockPos.offset(above, d))) return true;
+        return false;
+    }
+
+    void tick(ClientLevel level, BlockPos eye, boolean fast) {
+        this.level = level;
+        collision.clear();
+        spray = hits = 0;
+        lastCell = Long.MIN_VALUE;
+        if (WaterClient.ticks % 20 == 1) {
+            // Recover markers already in the world when switching a pack or /waterlook off and on.
+            sources.clear();
+            for (var e : level.entitiesForRendering()) if (e instanceof WaterSource s) sources.add(s);
+        }
+        nozzles = 0;
+        for (WaterSource s : sources) {
+            if (s.isRemoved() || s.level() != level || !s.blockPosition().closerThan(eye, 16)
+                    || solid(s.getX(), s.getY(), s.getZ())) continue;
+            running[nozzles++] = s;
+            if (nozzles == running.length) break;
+        }
+        // Leave room for every active outlet even when the runoff stays on dry ground
+        // for its full lifetime (16 particles per step for 108 steps fits in the pool).
+        int total = nozzles + natural.size();
+        int amount = Math.min(fast ? 4 : 6, 16 / Math.max(1, total));
+        for (int step = 0; step < 2; step++) {
+            for (int i = 0; i < nozzles; i++) {
+                WaterSource s = running[i];
+                var v = s.velocity();
+                simulation.emit(s.getX(), s.getY(), s.getZ(), v.x(), v.y(), v.z(), amount);
+            }
+            for (Outlet o : natural) simulation.emit(o.x, o.y, o.z, o.vx, o.vy, o.vz, amount);
+            simulation.step(this);
+        }
+        Arrays.fill(running, 0, nozzles, null);
+        nozzles = total;
+        if (particles() > 0) {
+            if (mesh == null) mesh = new JetMesh();
+            simulation.mesh(mesh, eye.getX(), eye.getY(), eye.getZ(), fast);
+        } else mesh = null;
+    }
+
+    @Override public boolean solid(double x, double y, double z) {
+        pos.set(x, y, z);
+        long key = pos.asLong();
+        if (key != lastCell) {
+            lastShape = collision.get(key);
+            if (lastShape == null) {
+                lastShape = level.getBlockState(pos).getCollisionShape(level, pos);
+                collision.put(key, lastShape);
+            }
+            lastCell = key;
+        }
+        VoxelShape shape = lastShape;
+        if (shape.isEmpty()) return false;
+        if (shape == Shapes.block()) return true;
+        for (var box : shape.toAabbs()) if (box.contains(x - pos.getX(), y - pos.getY(), z - pos.getZ())) return true;
+        return false;
+    }
+
+    @Override public boolean pool(double x, double y, double z) {
+        float surface = WaterClient.WAVES.level(x, z);
+        if (surface >= y && y > surface - 0.65f) return true;
+        pos.set(x, y, z);
+        return !hidden.contains(pos.asLong()) && source(pos);
+    }
+
+    @Override public void impact(double x, double y, double z, float speed, boolean pool) {
+        if (pool && hits++ < 10) WaterClient.WAVES.push(x, z, 0.59f + 0.062f * speed, -0.37f * speed);
+        if (speed > 3 && spray < 2) {
+            spray++;
+            WaterClient.SPRAY.splash(x, (float) y + 0.08f, z, 0.32f, 0.21f * speed);
+        }
+    }
+
+    void write(FloatBuffer out) {
+        colours.clear();
+        out.put(mesh.x).put(mesh.y).put(mesh.z).put(1 + mesh.quads);
+        for (int i = 0; i < mesh.quads * 4; i++) out.put(mesh.indices[i]);
+        for (int i = 0; i < mesh.vertices * 7; i += 7) {
+            float[] p = mesh.points;
+            pos.set(mesh.x + (double) p[i], mesh.y + (double) p[i + 1], mesh.z + (double) p[i + 2]);
+            int packed = colours.get(pos.asLong());
+            if (packed == 0) {
+                packed = WaterBiomes.pack(level.getBlockTint(pos, WaterBiomes.WATER)) << 8
+                        | level.getBrightness(LightLayer.SKY, pos) << 4 | level.getBrightness(LightLayer.BLOCK, pos);
+                colours.put(pos.asLong(), packed);
+            }
+            out.put(p, i, 7).put(packed);
+        }
+    }
+}

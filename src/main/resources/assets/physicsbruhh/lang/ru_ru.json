@@ -62,5 +62,10 @@
   "commands.physicsbruhh.lava.pack": "Включён шейдер-пак: он рисует лаву по-своему, лава мода ждёт, пока его выключат",
   "commands.physicsbruhh.lava.waves.on": "считаются",
   "commands.physicsbruhh.lava.waves.off": "выключены: на этой машине не заработали (см. лог)",
-  "commands.physicsbruhh.lava.body": "Лава, вытекшая из блока: %s"
+  "commands.physicsbruhh.lava.body": "Лава, вытекшая из блока: %s",
+  "entity.physicsbruhh.water_source": "Бесконечный источник воды",
+  "commands.physicsbruhh.water.off": "Воду на этом клиенте рисует сама игра",
+  "commands.physicsbruhh.water.pack": "Воду рисует активный шейдер-пак",
+  "commands.physicsbruhh.water.unavailable": "Новая вода недоступна. Подробности в журнале игры.",
+  "commands.physicsbruhh.water.info": "Вода %s · %s столбцов · %s капель · %s источников · %s частиц · %s видимых граней · %s мс на такт симуляции (ЦП)"
 }

@@ -1,22 +1,16 @@
 package physicsbruhh.client;
 
-import java.lang.reflect.Field;
-import java.util.List;
-import java.util.Map;
 import net.minecraft.client.renderer.block.BlockAndTintGetter;
-import net.minecraft.client.renderer.block.FluidModel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.FlowingFluid;
-import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.client.event.AddSectionGeometryEvent;
 import net.neoforged.neoforge.client.event.RegisterFluidModelsEvent;
-import net.neoforged.neoforge.client.fluid.CustomFluidRenderer;
 import physicsbruhh.PhysicsBruhh;
 import physicsbruhh.sim.LavaMesher;
 
@@ -51,28 +45,13 @@ final class LavaHide {
 
     private static final ThreadLocal<Worker> WORKER = ThreadLocal.withInitial(Worker::new);
 
-    @SuppressWarnings("unchecked")
     static void models(RegisterFluidModelsEvent event) {
         try {
-            Map<Fluid, FluidModel> models = null;
-            for (Field field : RegisterFluidModelsEvent.class.getDeclaredFields()) {
-                if (!Map.class.isAssignableFrom(field.getType())) continue;
-                field.setAccessible(true);
-                models = (Map<Fluid, FluidModel>) field.get(event);
-            }
-            if (models == null) throw new IllegalStateException("the event does not hold the game's fluid models");
-            int wrapped = 0;
-            for (Fluid fluid : List.of(Fluids.LAVA, Fluids.FLOWING_LAVA)) {
-                FluidModel model = models.get(fluid);
-                if (model == null) continue;
-                final CustomFluidRenderer usual = model.customRenderer();
-                models.put(fluid, new FluidModel(model.layer(), model.stillMaterial(), model.flowingMaterial(), model.overlayMaterial(), model.fluidTintSource(),
-                        (renderer, state, region, pos, output, block) -> {
-                            if (LavaClient.active) { met(pos); return true; }
-                            return usual != null && usual.renderFluid(renderer, state, region, pos, output, block);
-                        }));
-                wrapped++;
-            }
+            int wrapped = FluidSections.wrap(event, (renderer, state, region, pos, output, block) -> {
+                if (!LavaClient.active) return false;
+                met(pos);
+                return true;
+            }, Fluids.LAVA, Fluids.FLOWING_LAVA);
             hooked = wrapped == 2;
             PhysicsBruhh.LOGGER.info("Lava: {} of the game's 2 lava models leave the drawing to the mod where its lava is on", wrapped);
         } catch (Throwable t) {

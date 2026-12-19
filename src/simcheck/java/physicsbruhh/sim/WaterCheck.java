@@ -1,0 +1,93 @@
+package physicsbruhh.sim;
+
+import java.nio.ByteBuffer;
+import static physicsbruhh.sim.WaterSurface.*;
+
+final class WaterCheck {
+    private static final ByteBuffer pixels = ByteBuffer.allocate(N * N * 4);
+
+    private static void pools(WaterSurface s, int x, int z, int eye) {
+        s.begin(x, eye, z);
+        for (int j = -8; j < 8; j++) for (int i = -10; i < 10; i++) {
+            if (i == 1) continue;
+            s.put(i, 3.9f, j);
+            s.put(i, 12.9f, j);
+        }
+        s.commit();
+    }
+
+    private static int energy(WaterSurface s, int x, int z) {
+        int start = ((z - s.z()) * N + x - s.x()) * CELLS;
+        int e = 0;
+        for (int j = 0; j < CELLS; j++) for (int i = 0; i < CELLS; i++) {
+            int p = (start + j * N + i) * 4;
+            e += Math.abs((pixels.get(p + 1) & 255) - 128);
+        }
+        return e;
+    }
+
+    static void run() {
+        WaterSurface s = new WaterSurface();
+        pools(s, -16, -16, 5);
+        SimCheck.check("water uses the nearest surface", s.level(-0.2, 0) == 3.9f && s.columns() == 304, s.columns() + " columns");
+        s.push(1.1, 0, 0.6f, -3f);
+        SimCheck.check("dry land cannot wake the grid", !s.moving(), "");
+        s.push(-0.5, 0.5, 0.85f, -4f);
+        s.tick();
+        s.write(pixels);
+        int e = energy(s, -1, 0), froth = 0;
+        for (int i = 2; i < pixels.limit(); i += 4) froth += pixels.get(i) & 255;
+        SimCheck.check("an impact displaces water and makes foam", e > 0 && froth > 0, e + " / " + froth);
+        for (int sign : new int[]{1, -1}) {
+            pools(s, -16 + sign * 4, -16 - sign * 4, 5);
+            s.write(pixels);
+            SimCheck.check("translation keeps waves fixed in world coordinates", energy(s, -1, 0) == e, "direction " + sign);
+        }
+        int reach = 0, leak = 0;
+        for (int i = 0; i < 30; i++) {
+            s.tick();
+            s.write(pixels);
+            reach += energy(s, -4, 0);
+            leak += energy(s, 2, 0);
+        }
+        SimCheck.check("waves travel across a pool and stop at the wall", reach > 0 && leak == 0, reach + " / " + leak);
+        pools(s, -16, -16, 12);
+        s.write(pixels);
+        SimCheck.check("a second storey has its own surface", s.level(0, 0) == 12.9f && energy(s, -4, 0) == 0, "");
+        for (int i = 0; i < 300; i++) {
+            s.push(-1, -1, 0.65f, -5f);
+            s.tick();
+        }
+        s.write(pixels);
+        boolean bounded = true;
+        for (int i = 1; i < pixels.limit(); i += 4) bounded &= Math.abs((pixels.get(i) & 255) - 128) <= 113;
+        SimCheck.check("sustained impacts stay bounded", bounded && energy(s, -1, -1) > 0, "");
+        for (int i = 0; i < 120; i++) s.tick();
+        s.write(pixels);
+        SimCheck.check("quiet water sleeps", !s.moving() && energy(s, -1, -1) == 0, "");
+
+        s.begin(-16, 5, -16);
+        for (int j = -4; j < 4; j++) for (int i = -10; i < 10; i++) {
+            if (i != 3) s.put(i, 3.9f, j, 1, 0);
+        }
+        s.commit();
+        s.push(0, 0, 0.9f, -2f);
+        for (int i = 0; i < 18; i++) s.tick();
+        s.write(pixels);
+        int downstream = 0, upstream = 0, acrossWall = 0;
+        for (int i = 0; i < N * N; i++) {
+            int amount = pixels.get(4 * i + 2) & 255;
+            int x = i % N / CELLS - 16;
+            if (x >= 3) acrossWall += amount;
+            else if (x >= 1) downstream += amount;
+            else if (x < -1) upstream += amount;
+        }
+        SimCheck.check("foam drifts downstream without crossing dry land", downstream > upstream && acrossWall == 0,
+                downstream + " downstream, " + upstream + " upstream, " + acrossWall + " past wall");
+    }
+
+    public static void main(String[] args) {
+        run();
+        if (SimCheck.failures != 0) throw new AssertionError(SimCheck.failures);
+    }
+}

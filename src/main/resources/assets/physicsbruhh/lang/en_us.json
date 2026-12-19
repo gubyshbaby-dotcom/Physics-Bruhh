@@ -62,5 +62,10 @@
   "commands.physicsbruhh.lava.pack": "A shader pack is on: it draws the lava its own way, the mod's lava waits until it is off",
   "commands.physicsbruhh.lava.waves.on": "on",
   "commands.physicsbruhh.lava.waves.off": "off, they did not work on this machine (see the log)",
-  "commands.physicsbruhh.lava.body": "Lava that flows as a body: %s"
+  "commands.physicsbruhh.lava.body": "Lava that flows as a body: %s",
+  "entity.physicsbruhh.water_source": "Infinite Water Source",
+  "commands.physicsbruhh.water.off": "Water is drawn by the game on this client",
+  "commands.physicsbruhh.water.pack": "The active shader pack draws water",
+  "commands.physicsbruhh.water.unavailable": "Custom water unavailable. See the log for details.",
+  "commands.physicsbruhh.water.info": "Water %s · %s columns · %s drops · %s outlets · %s particles · %s visible faces · %s ms per simulation tick (CPU)"
 }

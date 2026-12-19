@@ -453,6 +453,8 @@ public final class SimCheck {
             if (args.length > 0 && args[0].equals("--require-native")) { System.out.println("  FAIL  native library required"); failures++; }
         }
         lava();
+        WaterCheck.run();
+        JetCheck.run();
         System.out.println(failures == 0 ? "ALL OK" : failures + " FAILED");
         System.exit(failures == 0 ? 0 : 1);
     }
